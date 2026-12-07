@@ -176,9 +176,12 @@ final class Model: ObservableObject {
         return history.last { $0.display == label(id) && $0.date >= since }
     }
 
-    enum Status { case notCalibrated, unchecked, pass, usable, fail }
+    enum Status { case notCalibrated, unchecked, due, pass, usable, fail }
+    /// Monitors drift; a monthly check is common practice.
+    static let checkInterval: TimeInterval = 30 * 86400
     func status(_ id: String) -> Status {
         if let e = latestEntry(id) {
+            if Date().timeIntervalSince(e.date) > Self.checkInterval { return .due }
             switch e.grade { case .pass: return .pass; case .usable: return .usable; case .fail: return .fail }
         }
         return installedProfile(id) == nil ? .notCalibrated : .unchecked

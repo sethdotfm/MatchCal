@@ -10,6 +10,7 @@ struct DisplayView: View {
     @State private var matchMode = ""
     @State private var custom = Target(name: "", x: 0.3127, y: 0.3290, nits: 100, curve: .bt1886)
     @State private var confirmRevert = false
+    @State private var preflight = Env.demoScene == "preflight"
 
     var target: Target { m.target(id) }
     var installed: URL? { m.installedProfile(id) }
@@ -34,6 +35,12 @@ struct DisplayView: View {
             matchSource = m.displays.first { $0.id != id }?.id ?? ""
             matchMode = matchSource.isEmpty ? "" : m.mode(matchSource)
             custom = Target(name: "", x: target.x, y: target.y, nits: target.nits, curve: target.curve)
+        }
+        .sheet(isPresented: $preflight) {
+            Preflight(builtIn: m.isBuiltIn(id), adjustOSD: m.settings(id).adjustOSD) {
+                preflight = false
+                m.calibrate(id)
+            } cancel: { preflight = false }
         }
         .confirmationDialog("Revert \(m.label(id)) to the factory profile?", isPresented: $confirmRevert) {
             Button("Revert", role: .destructive) { m.revertToFactory(id) }
@@ -159,9 +166,9 @@ struct DisplayView: View {
             Hint("Approximately 15 minutes. You need the sensor and the monitor buttons.")
             Group {
                 if status == .pass {
-                    Button("Calibrate again") { m.calibrate(id) }
+                    Button("Calibrate again") { preflight = true }
                 } else {
-                    Button { m.calibrate(id) } label: { Label("Calibrate to \(target.name)", systemImage: "play.fill") }
+                    Button { preflight = true } label: { Label("Calibrate to \(target.name)", systemImage: "play.fill") }
                         .buttonStyle(.borderedProminent).controlSize(.large)
                 }
             }
@@ -249,6 +256,52 @@ struct DisplayView: View {
                 }
             }
         }
+    }
+}
+
+struct Preflight: View {
+    let builtIn: Bool
+    let adjustOSD: Bool
+    let start: () -> Void
+    let cancel: () -> Void
+    @State private var done: Set<Int> = []
+
+    var items: [(String, String)] {
+        var list = [("power", "The monitor is on for 30 minutes or more.")]
+        if builtIn {
+            list.append(("sun.max", "True Tone, Night Shift and automatic brightness are off."))
+        } else {
+            list.append(("slider.horizontal.3", "The monitor is in its User or Custom color mode."))
+            list.append(("bolt.slash", "Dynamic contrast, eco mode and HDR are off."))
+            if adjustOSD { list.append(("hand.point.up", "You can reach the monitor menu buttons.")) }
+        }
+        list.append(("lightbulb.slash", "No bright light falls on the screen."))
+        list.append(("sensor", "The sensor is connected and on the screen for 10 minutes or more."))
+        return list
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Before you start").font(.title2.bold())
+            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                Toggle(isOn: Binding(get: { done.contains(i) }, set: { if $0 { done.insert(i) } else { done.remove(i) } })) {
+                    HStack(spacing: 8) {
+                        Image(systemName: item.0).frame(width: 22).foregroundStyle(.secondary)
+                        Text(item.1)
+                    }
+                }
+                .toggleStyle(.checkbox)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button("Start", action: start)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(done.count < items.count)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
     }
 }
 

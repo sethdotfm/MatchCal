@@ -6,6 +6,7 @@ A macOS SwiftUI front end for ArgyllCMS (dispcal, dispwin, iccvcgt). Users are j
 
 - `./build-app.sh` builds `MatchCal.app` with `swiftc` directly. The Command Line Tools' SwiftPM is broken on the dev Mac, so there is no Package.swift. Don't add one.
 - `./Tests/run-tests.sh` compiles the parser tests (`Tests/ParserTests.swift` plus the non-UI sources) and runs them. CI runs both on a macOS runner.
+- `./Tests/e2e.sh` runs a full calibrate, install and check, and a grayscale check, against the stand-in tools (demo autopilot in `Demo.swift`).
 - `./Tests/screenshots.sh` launches the app in demo mode, once per scene, and saves window captures to `build/shots/`.
 
 ## Demo mode, and never touching real screens from tests

@@ -41,6 +41,8 @@ enum Demo {
             m.lastEntry = m.history.last
         case "trim":
             m.startTrim(asus); m.trimR = 0.953; m.trimG = 0.971
+        case "auto-calibrate": autopilot(m) { m.calibrate(asus) }
+        case "auto-gray": autopilot(m) { m.grayCheck(asus) }
         case "targets": m.pane = .targets
         case "profiles": m.pane = .profiles
         case "history": m.pane = .history
@@ -51,6 +53,41 @@ enum Demo {
         }
         m.log = ["$ dispcal -v -d 1 -c 1 -y e -w 0.3127,0.3290 -b 100.0 -G2.4 -f0 -q m -o -O Match Match",
                  "Setting up the instrument", "Place instrument on test window.", ""]
+    }
+
+    /// Answers the stand-in dispcal like a user would, then prints AUTOPILOT OK or FAIL for Tests/e2e.sh.
+    private static func autopilot(_ m: Model, start: @escaping () -> Void) {
+        var menuVisits = 0
+        var whiteReads = 0
+        var installed = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { start() }
+        Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                switch m.phase {
+                case .darkCal, .placeSensor: m.continueKey()
+                case .menu:
+                    menuVisits += 1
+                    m.send(menuVisits == 1 ? "5" : menuVisits == 2 ? "2" : "7")
+                case .whiteAdjust:
+                    whiteReads += 1
+                    if whiteReads > 3 { m.continueKey() }
+                case .finished where m.lastRun == .calibrate && !installed:
+                    guard let icc = m.lastProfile else { return finish(timer, "FAIL no profile") }
+                    installed = true
+                    m.install(icc, on: m.activeDisplay) { m.quickCheck(m.activeDisplay) }
+                case .finished where m.lastRun == .quick || m.lastRun == .gray:
+                    guard let e = m.lastEntry else { return finish(timer, "FAIL no check result") }
+                    finish(timer, "OK \(e.kind.rawValue) \(e.grade.rawValue)")
+                default: break
+                }
+            }
+        }
+    }
+
+    private static func finish(_ t: Timer, _ msg: String) {
+        t.invalidate()
+        print("AUTOPILOT \(msg)")
+        fflush(stdout)
     }
 
     /// A couple of profiles and checks, written to the demo data folder only.

@@ -10,7 +10,7 @@ caffeinate -u -t 180 & waker=$!
 trap 'kill $waker 2>/dev/null' EXIT
 sleep 1
 swiftc -O Tests/windowid.swift -o build/windowid 2>/dev/null
-scenes=${*:-overview empty expanded darkCal placeSensor readFailed menu white bright working calibrated checked trim targets profiles history}
+scenes=${*:-overview empty expanded preflight darkCal placeSensor readFailed menu white bright working calibrated checked trim targets profiles history}
 for s in $scenes; do
   MATCHCAL_DEMO=$s MATCHCAL_ARGYLL_DIR="$PWD/Tests/fakeargyll" build/MatchCal >/dev/null 2>&1 &
   pid=$!

@@ -161,6 +161,7 @@ struct StatusBadge: View {
         case .usable: GradeBadge(grade: .usable, small: small)
         case .fail: GradeBadge(grade: .fail, small: small)
         case .unchecked: Pill(text: "Not checked", color: .secondary, small: small)
+        case .due: Pill(text: "Check due", color: .orange, small: small)
         case .notCalibrated: Pill(text: "Not calibrated", color: .secondary, small: small)
         }
     }

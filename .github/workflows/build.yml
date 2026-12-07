@@ -12,6 +12,8 @@ jobs:
         run: Tests/run-tests.sh
       - name: Build universal app
         run: ./build-app.sh
+      - name: End-to-end runs against stand-in Argyll
+        run: Tests/e2e.sh
       - name: Check both architectures
         run: lipo MatchCal.app/Contents/MacOS/MatchCal -verify_arch arm64 x86_64
       - name: Zip app
