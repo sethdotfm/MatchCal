@@ -426,12 +426,18 @@ final class Model: ObservableObject {
         let urls = (try? fm.contentsOfDirectory(at: Self.outDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         profiles = urls.filter { $0.pathExtension.lowercased() == "icc" }.map { u in
             let mod = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return ProfileRecord(url: u, info: readInfo(u), modified: mod)
+            return ProfileRecord(url: u, info: Self.loadInfo(u), modified: mod)
         }
         .sorted { ($0.info?.created ?? $0.modified) > ($1.info?.created ?? $1.modified) }
     }
 
+    /// Views call this on every render, so use the library's copy when it has one.
     func readInfo(_ icc: URL) -> ProfileInfo? {
+        if let r = profiles.first(where: { $0.url.lastPathComponent == icc.lastPathComponent }), r.info != nil { return r.info }
+        return Self.loadInfo(icc)
+    }
+
+    static func loadInfo(_ icc: URL) -> ProfileInfo? {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         return (try? Data(contentsOf: icc.deletingPathExtension().appendingPathExtension("json")))
             .flatMap { try? dec.decode(ProfileInfo.self, from: $0) }
