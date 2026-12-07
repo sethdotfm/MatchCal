@@ -51,30 +51,49 @@ enum Displays {
         return max(r[i], g[i], b[i]) < 0.05
     }
 
+    private static func profiles(_ id: CGDirectDisplayID) -> (uuid: CFUUID, factory: URL, custom: URL?)? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        let cls = kColorSyncDisplayDeviceClass.takeUnretainedValue()
+        guard let info = ColorSyncDeviceCopyDeviceInfo(cls, uuid)?.takeRetainedValue() as? [String: Any],
+              let factory = (info["FactoryProfiles"] as? [String: Any]).flatMap({ f -> URL? in
+                  let def = f["DeviceDefaultProfileID"].map { "\($0)" } ?? "1"
+                  return (f[def] as? [String: Any])?["DeviceProfileURL"] as? URL
+              }) else { return nil }
+        return (uuid, factory, (info["CustomProfiles"] as? [String: Any])?.values.first as? URL)
+    }
+
+    private static func assign(_ u: URL, _ uuid: CFUUID) -> Bool {
+        let d: [String: Any] = [
+            kColorSyncDeviceDefaultProfileID.takeUnretainedValue() as String: u,
+            kColorSyncProfileUserScope.takeUnretainedValue() as String: kCFPreferencesCurrentUser,
+        ]
+        return ColorSyncDeviceSetCustomProfiles(kColorSyncDisplayDeviceClass.takeUnretainedValue(), uuid, d as CFDictionary)
+    }
+
     /// Re-assigns the display's current profile (factory, then back) so the window server
     /// rebuilds its cached LUT. dispcal can leave that cache all-zero on exit, and every later
     /// LUT reset (any process exiting, CGDisplayRestoreColorSyncSettings) then blacks the screen.
     @discardableResult
     static func reassertProfile(_ id: CGDirectDisplayID) -> Bool {
         guard Env.hardware else { return true }
-        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return false }
-        let cls = kColorSyncDisplayDeviceClass.takeUnretainedValue()
-        guard let info = ColorSyncDeviceCopyDeviceInfo(cls, uuid)?.takeRetainedValue() as? [String: Any],
-              let factory = (info["FactoryProfiles"] as? [String: Any]).flatMap({ f -> URL? in
-                  let def = f["DeviceDefaultProfileID"].map { "\($0)" } ?? "1"
-                  return (f[def] as? [String: Any])?["DeviceProfileURL"] as? URL
-              }) else { return false }
-        let custom = (info["CustomProfiles"] as? [String: Any])?.values.first as? URL
-        func assign(_ u: URL) -> Bool {
-            let d: [String: Any] = [
-                kColorSyncDeviceDefaultProfileID.takeUnretainedValue() as String: u,
-                kColorSyncProfileUserScope.takeUnretainedValue() as String: kCFPreferencesCurrentUser,
-            ]
-            return ColorSyncDeviceSetCustomProfiles(cls, uuid, d as CFDictionary)
-        }
-        guard assign(factory) else { return false }
+        guard let p = profiles(id), assign(p.factory, p.uuid) else { return false }
         usleep(300_000)
-        return assign(custom ?? factory)
+        return assign(p.custom ?? p.factory, p.uuid)
+    }
+
+    /// Puts the display back on the profile macOS shipped for it.
+    @discardableResult
+    static func revertToFactory(_ id: CGDirectDisplayID) -> Bool {
+        guard Env.hardware else { return true }
+        guard let p = profiles(id) else { return false }
+        return assign(p.factory, p.uuid)
+    }
+
+    /// File name of the profile macOS is using for the display now.
+    static func currentProfileName(_ id: CGDirectDisplayID) -> String? {
+        guard Env.hardware else { return nil }
+        guard let p = profiles(id) else { return nil }
+        return (p.custom ?? p.factory).deletingPathExtension().lastPathComponent
     }
 
     /// Drops every app-set LUT and reloads the installed profiles.

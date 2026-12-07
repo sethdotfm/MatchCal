@@ -50,20 +50,30 @@ struct GrayCheck: Codable, Equatable {
     }
 
     /// Common display-QC limits: average under 1 and worst under 2 is a pass, up to 2 and 4 is usable.
-    enum Grade { case pass, usable, fail }
     var grade: Grade { avgDE < 1 && maxDE < 2 ? .pass : avgDE < 2 && maxDE < 4 ? .usable : .fail }
 }
 
 enum ToneCurve: String, CaseIterable, Codable, Identifiable {
+    // Raw values are stored in presets.json; don't change them.
+    case bt1886 = "BT.1886 (broadcast reference)"
+    case gamma24 = "Gamma 2.4 (pure power)"
     case gamma22 = "Gamma 2.2 (Mac / desktop)"
     case srgb = "sRGB"
-    case bt1886 = "BT.1886 (broadcast reference)"
     var id: String { rawValue }
+    var short: String {
+        switch self {
+        case .bt1886: return "BT.1886"
+        case .gamma24: return "gamma 2.4"
+        case .gamma22: return "gamma 2.2"
+        case .srgb: return "sRGB curve"
+        }
+    }
     var args: [String] {
         switch self {
+        case .bt1886: return ["-G2.4", "-f0"]
+        case .gamma24: return ["-G2.4"]   // default -f1: black via output offset keeps a pure power shape
         case .gamma22: return ["-g2.2"]
         case .srgb: return ["-gs"]
-        case .bt1886: return ["-G2.4", "-f0"]
         }
     }
 }

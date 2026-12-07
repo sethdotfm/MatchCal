@@ -57,6 +57,20 @@ struct ParserTests {
         p = Progress.parse("patch 8 of 8\nDoing iteration 2/3 with 16 sample points\n", previous: p)
         check(p?.pass == 2 && p?.patch == 0, "progress resets per pass")
 
+        // CIEDE2000 against Sharma, Wu and Dalal's published test pairs.
+        check(abs(ColorMath.de2000((50, 2.6772, -79.7751), (50, 0, -82.7485)) - 2.0425) < 0.0001, "de2000 pair 1")
+        check(abs(ColorMath.de2000((50, 2.5, 0), (73, 25, -18)) - 27.1492) < 0.0001, "de2000 pair 18")
+        check(ColorMath.whiteDE(x: 0.3127, y: 0.3290, tx: 0.3127, ty: 0.3290) < 1e-9, "white de zero")
+        check(ColorMath.whiteDE(x: 0.3148, y: 0.3168, tx: 0.3127, ty: 0.3290) > 4, "MacBook misread is clearly off")
+
+        // Grades and 0.1 preset files
+        let rec = Target.builtIns[0]
+        check(HistoryEntry.grade(Reading(x: 0.3131, y: 0.3285, white: 98.6), against: rec) == .pass, "grade pass")
+        check(HistoryEntry.grade(Reading(x: 0.3131, y: 0.3285, white: 120), against: rec) == .fail, "grade bright fail")
+        let old = #"[{"name":"Old","x":0.31,"y":0.32,"white":120,"curve":"sRGB"}]"#
+        let decoded = try? JSONDecoder().decode([Target].self, from: Data(old.utf8))
+        check(decoded?.first?.nits == 120 && decoded?.first?.curve == .srgb, "decode 0.1 preset")
+
         print(failures == 0 ? "All parser tests passed" : "\(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)
     }

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 [ -x build/MatchCal ] || ./build-app.sh >/dev/null
 mkdir -p build/shots
 swiftc -O Tests/windowid.swift -o build/windowid 2>/dev/null
-scenes=${*:-idle darkCal placeSensor readFailed menu white bright working verified trim}
+scenes=${*:-overview empty darkCal placeSensor readFailed menu white bright working calibrated checked trim targets profiles history}
 for s in $scenes; do
   MATCHCAL_DEMO=$s MATCHCAL_ARGYLL_DIR="$PWD/Tests/fakeargyll" build/MatchCal >/dev/null 2>&1 &
   pid=$!
