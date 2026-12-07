@@ -1,0 +1,82 @@
+#!/bin/bash
+# Stand-in for ArgyllCMS dispcal. Replays its prompts with the format strings from
+# `strings dispcal` (Argyll 3.5) so the UI can be driven without a sensor.
+# FAKE_READ_FAIL=1 adds one failed reading.
+
+if [ $# -eq 0 ]; then
+  cat <<'EOF'
+Calibrate a Display, Version 3.5.0
+usage: dispcal [options] outfile
+ -v [n]               Verbose mode
+ -d n                 Choose the display from the following list (default 1)
+    1 = 'ASUS PA279CV, at 0, 0, width 3200, height 1800 (Primary Display)'
+    2 = 'Built-in Retina Display, at -1800, 1497, width 1800, height 1169'
+ -dweb[:port]         Display via a web server at port (default 8080)
+ -c listno            Choose instrument from the following list (default 1)
+    1 = 'usb1: (Datacolor SpyderX)'
+    2 = '/dev/cu.Bluetooth-Incoming-Port'
+ -r                   Report on the calibrated display then exit
+ -y l                  SpyderX: General [Default,CB1]
+    e                  SpyderX: Standard LED
+    b                  SpyderX: Wide Gamut LED
+    i                  SpyderX: GB LED
+    l|c                Other: l = LCD, c = CRT
+ -t [temp]            White Daylight locus target, optional target temperaturee in deg. K (deflt.)
+EOF
+  exit 1
+fi
+
+key() { IFS= read -rsn1 k; }
+report=0; verify=0; skipmenu=0; out=""
+for a in "$@"; do
+  case "$a" in -r) report=1 ;; -z) verify=1 ;; -m) skipmenu=1 ;; esac
+  out="$a"
+done
+
+echo "Setting up the instrument"
+printf '\nPlace cap on the instrument, or place on a dark surface,\nor place on the calibration reference,\n and then hit any key to continue,\n or hit Esc or Q to abort: '; key
+printf '\nPlace instrument on test window.\nHit Esc or Q to give up, any other key to continue:'; key
+if [ -n "$FAKE_READ_FAIL" ]; then
+  printf '\nInstrument read failed\nHit Esc or Q to give up, any other key to retry:'; key; [ "$k" = q ] && exit 1
+fi
+
+if [ $report = 1 ]; then
+  sleep 1
+  printf '\nBlack level = 0.1712 cd/m^2\n50%%  level = 21.84 cd/m^2\nWhite level = 98.62 cd/m^2\nAprox. gamma = 2.38\nContrast ratio = 576:1\nWhite chromaticity coordinates 0.3131, 0.3285\nWhite    Correlated Color Temperature = 6487K, DE 2K to locus =  0.9\n'
+  exit 0
+fi
+
+if [ $verify = 1 ]; then
+  for p in 1 2 3 4 5 6 7 8 9 10 11 12; do printf '\rpatch %d of 12' $p; sleep 0.2; done
+  printf '\nDoing verify pass 1/1 with 12 sample points\nWhite point error = 0.612345 deltaE\nMaximum neutral error (@ 0.250000) = 1.481234 deltaE\nAverage neutral error = 0.734512 deltaE\n'
+  exit 0
+fi
+
+echo; echo "Doing some initial measurements"; sleep 1
+while [ $skipmenu = 0 ]; do
+  printf '\nDisplay adjustment menu:\nPress 1 .. 7\n1) Black level (CRT: Offset/Brightness)\n2) White point (Color temperature, R,G,B, Gain/Contrast)\n3) White level (CRT: Gain/Contrast, LCD: Brightness/Backlight)\n4) Black point (R,G,B, Offset/Brightness)\n5) Check all\n6) Measure and set ambient for viewing condition adjustment\n7) Continue on to calibration\n8) Exit\n'
+  key
+  case "$k" in
+    2) printf '\nAdjust R,G & B gain to get target x,y. Press space when done.\n   Target Br 100.00, x 0.3127 , y 0.3290 \n'
+       de=4.0; i=0
+       while ! IFS= read -rsn1 -t 1 k; do
+         i=$((i+1)); sp='/'; [ $((i%2)) = 0 ] && sp='\'
+         de=$(echo "$de" | awk '{v=$1-0.3; if(v<0.2)v=0.2; printf "%.1f", v}')
+         printf '\r%s Current Br %.2f, x %.4f+, y %.4f-  DE %4.1f  R-  G+  B-- ' "$sp" 98.5 0.3150 0.3301 "$de"
+       done ;;
+    3) printf '\nAdjust CRT Contrast or LCD Brightness to get target level. Press space when done.\n   Target 100.00\n'
+       c=115
+       while ! IFS= read -rsn1 -t 1 k; do c=$((c-2)); printf '\r/ Current %.2f  %s' $c -; done ;;
+    5) printf '\n Target Brightness = 100.000, Current = 101.200, error =  1.2%%\n Target white = x 0.3127, y 0.3290, Current = x 0.3135, y 0.3281, error =  0.84 DE\n' ;;
+    7) break ;;
+    8|q) exit 1 ;;
+  esac
+done
+echo; echo "Commencing display calibration"
+for it in 1 2 3; do
+  printf '\nDoing iteration %d/3 with %d sample points\n' $it $((it*8))
+  for p in $(seq 1 $((it*8))); do printf '\rpatch %d of %d' $p $((it*8)); sleep 0.15; done
+done
+printf '\nWritten calibration file\n'
+[ -n "$out" ] && printf 'fake profile\n' > "$out.icc" && printf 'fake cal\n' > "$out.cal"
+exit 0
