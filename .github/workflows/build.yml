@@ -1,0 +1,24 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parser tests
+        run: Tests/run-tests.sh
+      - name: End-to-end runs against stand-in Argyll
+        run: Tests/e2e.sh
+      - name: Build universal app
+        run: ./build-app.sh
+      - name: Check both architectures
+        run: lipo MatchCal.app/Contents/MacOS/MatchCal -verify_arch arm64 x86_64
+      - name: Zip app
+        run: ditto -c -k --keepParent MatchCal.app MatchCal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatchCal
+          path: MatchCal.zip

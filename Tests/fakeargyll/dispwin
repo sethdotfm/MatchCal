@@ -1,0 +1,4 @@
+#!/bin/bash
+# Stand-in for ArgyllCMS dispwin: accepts any arguments and changes nothing.
+echo "fake dispwin $*"
+exit 0

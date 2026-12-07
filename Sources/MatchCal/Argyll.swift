@@ -31,16 +31,49 @@ struct Reading: Codable, Equatable {
     }
 }
 
+/// Result of a dispcal -z verify pass: how closely the grayscale tracks the target.
+struct GrayCheck: Codable, Equatable {
+    var whiteDE: Double
+    var maxDE: Double
+    var maxAt: Double   // input level 0...1 of the worst patch
+    var avgDE: Double
+
+    // "White point error = %f deltaE", "Maximum neutral error (@ %f) = %f deltaE",
+    // "Average neutral error = %f deltaE"
+    static func parse(_ text: String) -> GrayCheck? {
+        guard let w = text.matches(of: /White point error = ([\d.]+) deltaE/).last.flatMap({ Double($0.1) }),
+              let mx = text.matches(of: /Maximum neutral error \(@ ([\d.]+)\) = ([\d.]+) deltaE/).last,
+              let at = Double(mx.1), let maxDE = Double(mx.2),
+              let avg = text.matches(of: /Average neutral error = ([\d.]+) deltaE/).last.flatMap({ Double($0.1) })
+        else { return nil }
+        return GrayCheck(whiteDE: w, maxDE: maxDE, maxAt: at, avgDE: avg)
+    }
+
+    /// Common display-QC limits: average under 1 and worst under 2 is a pass, up to 2 and 4 is usable.
+    var grade: Grade { avgDE < 1 && maxDE < 2 ? .pass : avgDE < 2 && maxDE < 4 ? .usable : .fail }
+}
+
 enum ToneCurve: String, CaseIterable, Codable, Identifiable {
+    // Raw values are stored in presets.json; don't change them.
+    case bt1886 = "BT.1886 (broadcast reference)"
+    case gamma24 = "Gamma 2.4 (pure power)"
     case gamma22 = "Gamma 2.2 (Mac / desktop)"
     case srgb = "sRGB"
-    case bt1886 = "BT.1886 (broadcast reference)"
     var id: String { rawValue }
+    var short: String {
+        switch self {
+        case .bt1886: return "BT.1886"
+        case .gamma24: return "gamma 2.4"
+        case .gamma22: return "gamma 2.2"
+        case .srgb: return "sRGB curve"
+        }
+    }
     var args: [String] {
         switch self {
+        case .bt1886: return ["-G2.4", "-f0"]
+        case .gamma24: return ["-G2.4"]   // default -f1: black via output offset keeps a pure power shape
         case .gamma22: return ["-g2.2"]
         case .srgb: return ["-gs"]
-        case .bt1886: return ["-G2.4", "-f0"]
         }
     }
 }
@@ -48,10 +81,10 @@ enum ToneCurve: String, CaseIterable, Codable, Identifiable {
 enum Argyll {
     // A Finder-launched app doesn't get Homebrew's PATH.
     // MATCHCAL_ARGYLL_DIR points at stand-in tools for testing the UI without a sensor.
-    static let binDir: String? = [
-        ProcessInfo.processInfo.environment["MATCHCAL_ARGYLL_DIR"] ?? "",
-        "/opt/homebrew/opt/argyll-cms/bin", "/opt/homebrew/bin", "/usr/local/bin",
-    ].first { FileManager.default.isExecutableFile(atPath: $0 + "/dispcal") }
+    // Demo mode never falls back to the real tools.
+    static let binDir: String? = ([ProcessInfo.processInfo.environment["MATCHCAL_ARGYLL_DIR"] ?? ""]
+        + (Env.hardware ? ["/opt/homebrew/opt/argyll-cms/bin", "/opt/homebrew/bin", "/usr/local/bin"] : []))
+        .first { FileManager.default.isExecutableFile(atPath: $0 + "/dispcal") }
 
     static func tool(_ name: String) -> String? { binDir.map { $0 + "/" + name } }
 
@@ -127,6 +160,8 @@ final class PTYRunner {
 
         // Plain read() on the master: once the child exits it returns 0 or EIO,
         // which marks the end. FileHandle.availableData would raise there instead.
+        do { try p.run() } catch { close(m); try? slave.close(); throw error }
+        try? slave.close()
         let src = DispatchSource.makeReadSource(fileDescriptor: m, queue: .main)
         src.setEventHandler { [weak self] in
             var buf = [UInt8](repeating: 0, count: 8192)
@@ -142,8 +177,6 @@ final class PTYRunner {
             p.waitUntilExit()
             onExit(p.terminationStatus)
         }
-        try p.run()
-        try? slave.close()
         process = p
         masterFD = m
         source = src
@@ -157,9 +190,8 @@ final class PTYRunner {
 
     func stop() {
         send("q")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            if self?.process?.isRunning == true { self?.process?.terminate() }
-        }
+        let p = process
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if p?.isRunning == true { p?.terminate() } }
     }
 
     /// For app quit: the child would otherwise outlive us with its test window and LUT
