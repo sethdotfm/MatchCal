@@ -16,7 +16,7 @@ struct TargetsView: View {
             }
             Section {
                 if m.userTargets.isEmpty {
-                    Text("None. Make one on a monitor page in Other targets, or import a file.")
+                    Text("No saved targets.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(m.userTargets) { t in
@@ -45,7 +45,8 @@ struct TargetsView: View {
                     Button("Cancel") { renaming = nil }.keyboardShortcut(.cancelAction)
                     Button("Rename") { m.renameTarget(t, to: newName); renaming = nil }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(m.allTargets.contains { $0.name == newName.trimmingCharacters(in: .whitespaces) })
+                        .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty
+                                  || m.allTargets.contains { $0.name == newName.trimmingCharacters(in: .whitespaces) })
                 }
             }
             .padding(20)
@@ -107,21 +108,18 @@ struct ProfilesView: View {
                                        description: Text("Calibrate a monitor to make a profile."))
             } else {
                 Table(m.profiles, selection: $selection) {
-                    TableColumn("Monitor") { p in
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                .opacity(m.installedOn(p).isEmpty ? 0 : 1)
-                            Text(p.info?.display ?? p.name).lineLimit(1)
-                        }
-                        .help(p.name)
+                    TableColumn("") { p in
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                            .opacity(m.installedOn(p).isEmpty ? 0 : 1)
+                            .help(m.installedOn(p).isEmpty ? "" : "In use")
                     }
-                    .width(min: 160, ideal: 200)
+                    .width(20)
+                    TableColumn("Monitor") { p in Text(p.info?.display ?? p.name).help(p.name) }
+                        .width(min: 140, ideal: 200)
                     TableColumn("Target") { p in Text(p.info.map { $0.target.name + ($0.trim != nil ? " (trimmed)" : "") } ?? "Unknown") }
-                        .width(min: 140, ideal: 180)
+                        .width(min: 140, ideal: 200)
                     TableColumn("Made") { p in Text(Fmt.date(p.info?.created ?? p.modified)).monospacedDigit() }
-                        .width(min: 110, ideal: 120)
-                    TableColumn("In use") { p in Text(m.installedOn(p).joined(separator: ", ")) }
-                        .width(min: 120, ideal: 160)
+                        .width(min: 110, ideal: 130)
                 }
                 .alternatingRowBackgrounds(.disabled)
                 .contextMenu(forSelectionType: ProfileRecord.ID.self) { ids in
@@ -182,21 +180,22 @@ struct HistoryView: View {
                                        description: Text("Do a check on a monitor page."))
             } else {
                 Table(rows, selection: $selection) {
-                    TableColumn("Date") { e in Text(Fmt.date(e.date)).monospacedDigit() }.width(min: 110, ideal: 120)
-                    TableColumn("Monitor") { e in Text(e.display) }.width(min: 120, ideal: 160)
-                    TableColumn("Check") { e in Text(e.kind == .gray ? "Grayscale" : "Quick") }.width(min: 70, ideal: 80)
-                    TableColumn("Target") { e in Text(e.target.name) }.width(min: 120, ideal: 150)
+                    TableColumn("Result") { e in GradeBadge(grade: e.grade, small: true) }.width(56)
+                    TableColumn("Date") { e in Text(Fmt.date(e.date)).monospacedDigit() }.width(min: 100, ideal: 110)
+                    TableColumn("Monitor") { e in Text(e.display) }.width(min: 100, ideal: 130)
+                    TableColumn("Check") { e in Text(e.kind == .gray ? "Grayscale" : "Quick") }.width(min: 64, ideal: 72)
+                    TableColumn("Target") { e in Text(e.target.name) }.width(min: 120, ideal: 140)
                     TableColumn("Color error") { e in
-                        Text(e.gray.map { String(format: "%.1f avg, %.1f max", $0.avgDE, $0.maxDE) }
+                        Text(e.gray.map { String(format: "%.1f / %.1f", $0.avgDE, $0.maxDE) }
                              ?? e.whiteDE.map { String(format: "%.1f", $0) } ?? "").monospacedDigit()
+                            .help(e.gray == nil ? "White" : "Grayscale average / maximum")
                     }
-                    .width(min: 110, ideal: 130)
-                    TableColumn("Brightness") { e in
-                        Text(e.reading.map { String(format: "%.0f nits", $0.white) + (e.brightnessError.map { ", \(Fmt.pct($0))" } ?? "") } ?? "")
+                    .width(min: 70, ideal: 80)
+                    TableColumn("Nits") { e in
+                        Text(e.reading.map { String(format: "%.0f", $0.white) + (e.brightnessError.map { String(format: " (%+.0f%%)", $0) } ?? "") } ?? "")
                             .monospacedDigit()
                     }
-                    .width(min: 120, ideal: 140)
-                    TableColumn("Result") { e in GradeBadge(grade: e.grade, small: true) }.width(64)
+                    .width(min: 110, ideal: 120)
                 }
                 .alternatingRowBackgrounds(.disabled)
             }

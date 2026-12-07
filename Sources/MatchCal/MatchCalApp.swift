@@ -127,7 +127,7 @@ struct MonitorRow: View {
 
     var body: some View {
         HStack {
-            Image(systemName: m.isBuiltIn(id) ? "laptopcomputer" : "display")
+            Image(systemName: m.isBuiltIn(id) ? "laptopcomputer" : "display").frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
                 Text(m.name(id)).lineLimit(1)
                 Text(m.target(id).name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -186,7 +186,11 @@ struct Card<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let systemImage { Label(title, systemImage: systemImage).font(.headline) } else { Text(title).font(.headline) }
+            HStack(spacing: 8) {
+                if let systemImage { Image(systemName: systemImage).frame(width: 20) }
+                Text(title)
+            }
+            .font(.headline)
             content
         }
         .padding(14)

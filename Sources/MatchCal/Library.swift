@@ -48,19 +48,19 @@ struct Target: Codable, Hashable, Identifiable {
     static let d65 = (x: 0.3127, y: 0.3290)
     static let builtIns: [Target] = [
         Target(name: "Rec.709 broadcast", x: d65.x, y: d65.y, nits: 100, curve: .bt1886,
-               note: "The HD broadcast standard. Sony BVM and PVM reference monitors in Rec.709 mode use this.", builtIn: true),
+               note: "The HD broadcast standard. Sony BVM and PVM monitors use it.", builtIn: true),
         Target(name: "Rec.709 bright room", x: d65.x, y: d65.y, nits: 120, curve: .bt1886,
-               note: "Rec.709 a little brighter, for edit bays and offices with the lights on.", builtIn: true),
+               note: "For rooms with the lights on.", builtIn: true),
         Target(name: "Gamma 2.4 grading", x: d65.x, y: d65.y, nits: 100, curve: .gamma24,
-               note: "Pure 2.4 power curve. Some grading suites use it instead of BT.1886.", builtIn: true),
+               note: "A pure 2.4 power curve. Some grading rooms use it.", builtIn: true),
         Target(name: "sRGB web", x: d65.x, y: d65.y, nits: 80, curve: .srgb,
-               note: "The sRGB standard for web and graphics, at its specified 80 nits.", builtIn: true),
+               note: "The sRGB standard for web and graphics.", builtIn: true),
         Target(name: "sRGB office", x: d65.x, y: d65.y, nits: 120, curve: .srgb,
-               note: "sRGB at a brightness that suits a normally lit office.", builtIn: true),
+               note: "For office light.", builtIn: true),
         Target(name: "Mac desktop", x: d65.x, y: d65.y, nits: 120, curve: .gamma22,
-               note: "Close to how a Mac screen looks by default. For general desktop work.", builtIn: true),
+               note: "Similar to a Mac screen. For general work.", builtIn: true),
         Target(name: "Print proofing", x: 0.3457, y: 0.3585, nits: 120, curve: .gamma22,
-               note: "D50 white, to compare the screen with prints under a D50 viewing booth.", builtIn: true),
+               note: "D50 white. Use it to compare the screen with prints in a D50 booth.", builtIn: true),
     ]
 }
 
@@ -130,7 +130,11 @@ struct HistoryEntry: Codable, Identifiable, Hashable {
     static let csvHeader = "date,display,check,target,target_x,target_y,target_nits,curve,profile,x,y,nits,black_nits,gamma,white_de2000,brightness_error_pct,gray_avg_de,gray_max_de,result"
     var csvRow: String {
         func f(_ v: Double?, _ fmt: String) -> String { v.map { String(format: fmt, $0) } ?? "" }
-        func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+        // A leading = + - @ makes a spreadsheet run the cell as a formula.
+        func q(_ s: String) -> String {
+            let safe = s.first.map { "=+-@".contains($0) } == true ? "'" + s : s
+            return "\"" + safe.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
         let d = ISO8601DateFormatter().string(from: date)
         return [d, q(display), kind.rawValue, q(target.name), f(target.x, "%.4f"), f(target.y, "%.4f"),
                 f(target.nits, "%.1f"), q(target.curve.short), q(profile ?? ""),

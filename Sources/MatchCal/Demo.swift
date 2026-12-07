@@ -1,6 +1,5 @@
 import Foundation
 
-/// Seeds the UI into one state for screenshots and UX review. Values are typical of a real run.
 @MainActor
 enum Demo {
     static func apply(_ scene: String, to m: Model) {
@@ -94,7 +93,8 @@ enum Demo {
     private static func seedLibrary(_ m: Model, _ asus: String) {
         let t = Target.builtIns[0]
         let day: TimeInterval = 86400
-        for (i, name) in ["ASUS_PA279CV_Rec_709_broadcast_2026-12-06_2210", "ASUS_PA279CV_Rec_709_broadcast_2026-11-20_0915"].enumerated() {
+        let names = ["ASUS_PA279CV_Rec_709_broadcast_2026-12-06_221000", "ASUS_PA279CV_Rec_709_broadcast_2026-11-20_091500"]
+        for (i, name) in names.enumerated() {
             let icc = Model.outDir.appendingPathComponent(name + ".icc")
             try? Data("demo".utf8).write(to: icc)
             let info = ProfileInfo(display: m.label(asus), target: t, mode: "e", adjustOSD: true, ccmx: nil,
@@ -106,12 +106,12 @@ enum Demo {
         m.loadProfiles()
         m.history = [
             HistoryEntry(date: Date().addingTimeInterval(-16 * day), display: m.label(asus), kind: .quick, target: t,
-                         profile: nil, reading: Reading(x: 0.3148, y: 0.3168, white: 352.9), gray: nil, grade: .fail),
+                         profile: names[1], reading: Reading(x: 0.3148, y: 0.3168, white: 352.9), gray: nil, grade: .fail),
             HistoryEntry(date: Date().addingTimeInterval(-3600), display: m.label(asus), kind: .gray, target: t,
-                         profile: nil, reading: nil,
+                         profile: names[0], reading: nil,
                          gray: GrayCheck(whiteDE: 0.61, maxDE: 1.48, maxAt: 0.25, avgDE: 0.73), grade: .pass),
             HistoryEntry(date: Date().addingTimeInterval(-60), display: m.label(asus), kind: .quick, target: t,
-                         profile: nil, reading: Reading(x: 0.3131, y: 0.3285, white: 98.6, black: 0.17, gamma: 2.38),
+                         profile: names[0], reading: Reading(x: 0.3131, y: 0.3285, white: 98.6, black: 0.17, gamma: 2.38),
                          gray: nil, grade: .pass),
         ]
     }

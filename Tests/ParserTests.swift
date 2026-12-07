@@ -79,6 +79,9 @@ struct ParserTests {
         check(e.csvRow.split(separator: ",", omittingEmptySubsequences: false).count == HistoryEntry.csvHeader.split(separator: ",").count, "csv columns")
         check(e.csvRow.contains("\"ASUS \"\"PA\"\"\"") && e.csvRow.hasSuffix("Pass"), "csv quoting")
 
+        var evil = e; evil.display = "=HYPERLINK(1)"
+        check(evil.csvRow.contains("\"'=HYPERLINK(1)\""), "csv formula guard")
+
         // .cal round trip keeps the header and scales channels.
         let cal = "CAL\n\nBEGIN_DATA_FORMAT\nRGB_I RGB_R RGB_G RGB_B\nEND_DATA_FORMAT\n\nNUMBER_OF_SETS 2\nBEGIN_DATA\n0.0 0.0 0.0 0.0\n1.0 1.0 0.9 0.8\nEND_DATA\n"
         let c1 = CalCurves(text: cal)?.scaled(0.5, 1, 1)

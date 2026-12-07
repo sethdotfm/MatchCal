@@ -20,7 +20,7 @@ final class Model: ObservableObject {
     @Published var profiles: [ProfileRecord] = []
     @Published var history: [HistoryEntry] = []
 
-    // Run state. A run's pane stays open after the tool exits, to show the result, until closeRun().
+    // The run pane stays open after the tool exits, until closeRun().
     @Published var log: [String] = [""]
     @Published var task: String?
     @Published var runOpen = false
@@ -107,13 +107,12 @@ final class Model: ObservableObject {
         case "l": return "Older LCD (CCFL backlight)"
         case "e": return "Standard LED (most office and edit monitors)"
         case "b": return "Wide gamut RGB LED (rare)"
-        case "i": return "Wide gamut GB LED (P3 Mac screens, many wide-gamut monitors)"
+        case "i": return "Wide gamut GB LED (P3 Mac screens, many wide gamut monitors)"
         default: return c.label
         }
     }
 
     func label(_ id: String) -> String { displays.first { $0.id == id }?.label ?? "Display \(id)" }
-    /// For display only; label(_:) is the storage key.
     func name(_ id: String) -> String { label(id).replacingOccurrences(of: "Built-in Retina Display", with: "Built-in display") }
     func isBuiltIn(_ id: String) -> Bool { label(id).hasPrefix("Built-in") }
 
@@ -170,10 +169,10 @@ final class Model: ObservableObject {
             .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
     }
 
-    /// Checks made before the installed profile don't describe it.
+    /// Only checks of the profile in use count.
     func latestEntry(_ id: String) -> HistoryEntry? {
-        let since = installedProfile(id).flatMap(readInfo)?.created ?? .distantPast
-        return history.last { $0.display == label(id) && $0.date >= since }
+        guard let stem = installedProfile(id)?.deletingPathExtension().lastPathComponent else { return nil }
+        return history.last { $0.display == label(id) && $0.profile == stem }
     }
 
     enum Status { case notCalibrated, unchecked, due, pass, usable, fail }
@@ -292,7 +291,10 @@ final class Model: ObservableObject {
     }
 
     func revertToFactory(_ id: String) {
-        guard let cg = Displays.cgID(for: displays.first { $0.id == id }?.bounds) else { return }
+        guard !busy else { return }
+        guard let cg = Displays.cgID(for: displays.first { $0.id == id }?.bounds) else {
+            return appendLine("✗ MatchCal cannot find \(label(id)). Select Screens › Refresh.")
+        }
         if trimActive && trimDisplayID == id { resetTrim() }
         guard Displays.revertToFactory(cg) else { return appendLine("✗ macOS refused the factory profile for \(label(id)).") }
         Env.defaults.removeObject(forKey: "installed." + label(id))
@@ -314,7 +316,7 @@ final class Model: ObservableObject {
     }
     func cancel() {
         runner.stop()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Displays.restoreColorSync() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in if !busy { Displays.restoreColorSync() } }
     }
     func closeRun() {
         guard !busy else { return }
@@ -328,9 +330,7 @@ final class Model: ObservableObject {
         repairBlankScreens()
     }
 
-    /// Argyll 3.5 on this Mac can leave an all-zero LUT in the window server's cached copy of
-    /// the display profile when dispcal exits. Re-assigning the profile rebuilds that cache;
-    /// dispwin is the fallback if the screen is still blank.
+    /// dispcal can exit with the window server's cached LUT all zero. See Displays.reassertProfile.
     @discardableResult
     func repairBlankScreens(also extra: String? = nil) -> [String] {
         var fixed: [String] = []
@@ -374,7 +374,7 @@ final class Model: ObservableObject {
 
     /// "ASUS_PA279CV_Rec_709_broadcast_2026-12-07_0930": unique per run, sorts by date.
     func profileName(_ id: String, _ t: Target) -> String {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd_HHmm"
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd_HHmmss"
         let raw = "\(label(id).replacingOccurrences(of: "Built-in Retina Display", with: "Built-in")) \(t.name) \(f.string(from: Date()))"
         return raw.replacingOccurrences(of: "[^A-Za-z0-9_-]+", with: "_", options: .regularExpression)
     }
@@ -393,15 +393,18 @@ final class Model: ObservableObject {
     func deleteTarget(_ t: Target) {
         userTargets.removeAll { $0.name == t.name }
         Store.save(userTargets, "presets.json")
+        for (k, v) in settings where v.target == t.name { settings[k]?.target = nil }
+        Store.save(settings, "displays.json")
     }
 
     func renameTarget(_ t: Target, to name: String) {
         let name = name.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty, !allTargets.contains(where: { $0.name == name }) else { return }
+        let users = settings.filter { $0.value.target == t.name }.map(\.key)
         deleteTarget(t)
         var n = t; n.name = name
         saveTarget(n)
-        for (k, v) in settings where v.target == t.name { settings[k]?.target = name }
+        for k in users { settings[k]?.target = name }
         Store.save(settings, "displays.json")
     }
 
@@ -412,9 +415,10 @@ final class Model: ObservableObject {
 
     func importTargets(from url: URL) throws -> Int {
         let list = try JSONDecoder().decode([Target].self, from: Data(contentsOf: url))
-        let usable = list.filter { t in
-            !Target.builtIns.contains { $0.name == t.name } && t.isValid
+        let usable = list.map { t -> Target in
+            var t = t; t.name = t.name.trimmingCharacters(in: .whitespaces); return t
         }
+        .filter { t in !Target.builtIns.contains { $0.name == t.name } && t.isValid }
         usable.forEach(saveTarget)
         return usable.count
     }
@@ -607,8 +611,7 @@ final class Model: ObservableObject {
         if log.count > 4000 { log.removeFirst(log.count - 4000) }
         let lastLine = log.last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
 
-        // A live reading line identifies its step by itself, even after a stray key
-        // press has hidden the step's heading from the marker scan.
+        // A live line names its step even when a stray key hid the step heading.
         let recent = runText.suffix(20000)
         if var w = Coach.white(line: lastLine) {
             phase = .whiteAdjust

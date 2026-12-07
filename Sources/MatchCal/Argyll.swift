@@ -190,9 +190,8 @@ final class PTYRunner {
 
     func stop() {
         send("q")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            if self?.process?.isRunning == true { self?.process?.terminate() }
-        }
+        let p = process
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if p?.isRunning == true { p?.terminate() } }
     }
 
     /// For app quit: the child would otherwise outlive us with its test window and LUT

@@ -56,7 +56,7 @@ struct DisplayView: View {
                 Text(m.name(id)).font(.largeTitle.bold())
                 if let p = installed {
                     let info = m.readInfo(p)
-                    Text("\(info?.target.name ?? "Custom target") · \(info.map { Fmt.date($0.created) } ?? p.lastPathComponent)")
+                    Text("\(info?.target.name ?? "Custom target") · Calibrated \(info.map { Fmt.date($0.created) } ?? "")")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -101,9 +101,9 @@ struct DisplayView: View {
     }
 
     @ViewBuilder private var matchScreen: some View {
-            GridRow { Text("Match a screen").font(.subheadline.bold()).gridCellColumns(2) }
-                FormRow("Screen") {
-                    Picker("Screen", selection: $matchSource) {
+            GridRow { Text("Match a monitor").font(.subheadline.bold()).gridCellColumns(2) }
+                FormRow("Monitor") {
+                    Picker("Monitor", selection: $matchSource) {
                         ForEach(m.displays.filter { $0.id != id }) { Text(m.name($0.id)).tag($0.id) }
                     }
                     .labelsHidden().fixedSize()
@@ -115,21 +115,17 @@ struct DisplayView: View {
                 }
                 FormRow("") {
                     HStack {
-                        Button("Measure") { m.measureScreen(matchSource, mode: matchMode, for: id) }
-                            .disabled(m.busy || matchSource.isEmpty)
-                        Hint("The sensor can misread some screens, for example the MacBook XDR.")
+                                Button("Measure") { m.measureScreen(matchSource, mode: matchMode, for: id) }
+                            .disabled(m.busy || !m.displays.contains { $0.id == matchSource && $0.id != id })
+                        Hint("The sensor reads some screens incorrectly.")
                     }
                 }
     }
 
     @ViewBuilder private var customValues: some View {
             GridRow { Text("Enter values").font(.subheadline.bold()).gridCellColumns(2) }
-                FormRow("White") {
-                    HStack(spacing: 6) {
-                        Text("x").foregroundStyle(.secondary); num($custom.x, 4)
-                        Text("y").foregroundStyle(.secondary); num($custom.y, 4)
-                    }
-                }
+                FormRow("White x") { num($custom.x, 4) }
+                FormRow("White y") { num($custom.y, 4) }
                 FormRow("Brightness") {
                     HStack(spacing: 6) { num($custom.nits, 1); Text("nits").foregroundStyle(.secondary) }
                 }
@@ -170,7 +166,7 @@ struct DisplayView: View {
                     Button("Calibrate again") { preflight = true }
                 } else {
                     Button { preflight = true } label: { Label("Calibrate to \(target.name)", systemImage: "play.fill") }
-                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .buttonStyle(.borderedProminent)
                 }
             }
             .disabled(m.busy || m.argyllMissing || m.sensorName == nil)
@@ -224,8 +220,9 @@ struct DisplayView: View {
                 } else {
                     Button("Quick check") { m.quickCheck(id) }
                 }
-                Button("Grayscale check") { m.grayCheck(id) }.disabled(installed == nil)
-                    .help(installed == nil ? "Calibrate first." : "Approximately 3 minutes.")
+                if installed != nil {
+                    Button("Grayscale check") { m.grayCheck(id) }.help("Approximately 3 minutes.")
+                }
             }
             .disabled(m.busy || m.argyllMissing || m.sensorName == nil)
             if let e = m.latestEntry(id) {
@@ -274,10 +271,10 @@ struct Preflight: View {
         } else {
             list.append(("slider.horizontal.3", "The monitor is in its User or Custom color mode."))
             list.append(("bolt.slash", "Dynamic contrast, eco mode and HDR are off."))
-            if adjustOSD { list.append(("hand.point.up", "You can reach the monitor menu buttons.")) }
+            if adjustOSD { list.append(("hand.point.up", "You can reach the monitor buttons.")) }
         }
         list.append(("lightbulb.slash", "No bright light falls on the screen."))
-        list.append(("sensor", "The sensor is connected and on the screen for 10 minutes or more."))
+        list.append(("sensor", "The sensor is connected. It was on a screen for 10 minutes to warm up."))
         return list
     }
 
@@ -332,7 +329,7 @@ struct TrimPanel: View {
                     slider("Green", $m.trimG, .green)
                     slider("Blue", $m.trimB, .blue)
                 }
-                Hint("Too warm: decrease red. Too blue: decrease blue. Pink: decrease red and blue. Green: decrease green.")
+                Hint("Decrease the color that you see too much of.")
                 HStack {
                     Button("Cancel") { m.resetTrim() }
                     Button("Save and install") { m.saveTrim() }.buttonStyle(.borderedProminent)
@@ -366,7 +363,7 @@ struct ResultSummary: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             GradeBadge(grade: entry.grade, small: compact)
             VStack(alignment: .leading, spacing: 4) {
-                Text(sentence)
+                if entry.grade != .pass { Text(sentence) }
                 Text(numbers).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 Text("\(entry.kind.rawValue) · \(Fmt.date(entry.date))").font(.caption).foregroundStyle(.secondary)
             }
@@ -385,8 +382,8 @@ struct ResultSummary: View {
 
     var numbers: String {
         var parts: [String] = []
-        if let g = entry.gray { parts.append(String(format: "gray error %.1f avg, %.1f max", g.avgDE, g.maxDE)) }
-        else if let de = entry.whiteDE { parts.append(String(format: "color error %.1f", de)) }
+        if let g = entry.gray { parts.append(String(format: "Gray error %.1f avg, %.1f max", g.avgDE, g.maxDE)) }
+        else if let de = entry.whiteDE { parts.append(String(format: "Color error %.1f", de)) }
         if let r = entry.reading { parts.append(String(format: "%.0f of %.0f nits", r.white, entry.target.nits)) }
         return parts.joined(separator: " · ")
     }

@@ -45,8 +45,8 @@ struct RunView: View {
             Divider()
             footer.padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .confirmationDialog("Stop?", isPresented: $confirmStop) {
-            Button("Stop", role: .destructive) { m.cancel() }
+        .confirmationDialog("Cancel?", isPresented: $confirmStop) {
+            Button("Cancel the run", role: .destructive) { m.cancel() }
         } message: {
             Text("The monitor stays as it was.")
         }
@@ -86,7 +86,7 @@ struct RunView: View {
             .buttonStyle(.borderless)
             Spacer()
             if m.busy {
-                Button("Stop", role: .destructive) { confirmStop = true }
+                Button(m.lastRun == .calibrate ? "Cancel calibration" : "Cancel", role: .destructive) { confirmStop = true }
             } else if m.lastRun == .calibrate && m.lastProfile != nil {
                 Button("Close without installing") { m.closeRun() }
             } else {
@@ -118,8 +118,8 @@ struct RunView: View {
                 if let p = m.progress { ProgressPanel(p: p) }
             }
         case .darkCal:
-            Step(title: "Cover the sensor",
-                 body: "Remove the cap. Put the sensor face down on a dark, matte surface.",
+            Step(title: "Dark reading",
+                 body: "Put the sensor face down on a dark, matte surface.",
                  more: "The sensor measures darkness for some seconds to set its zero point.")
             primary("Continue")
         case .placeSensor:
@@ -132,7 +132,7 @@ struct RunView: View {
             Label("No reading", systemImage: "exclamationmark.triangle.fill")
                 .font(.title3.bold()).foregroundStyle(.orange)
             SensorPlacement()
-            Step(body: "Put the sensor in the center of the square on \(screen), flat against the glass.",
+            Step(body: "Put the sensor on the white square on \(screen), flat against the glass.",
                  more: "If it fails again: stop, disconnect the sensor, connect it again, then start again.")
             primary("Try again")
         case .menu:
@@ -150,7 +150,7 @@ struct RunView: View {
     }
 
     private func primary(_ title: String) -> some View {
-        Button(title) { m.continueKey() }.buttonStyle(.borderedProminent).controlSize(.large)
+        Button(title) { m.continueKey() }.buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
     }
 }
@@ -226,7 +226,7 @@ struct ProgressPanel: View {
     private func eta(now: Date) -> String {
         guard let start = m.progressStart, p.fraction > 0.03 else { return "Calculating time" }
         let left = max(0, now.timeIntervalSince(start) * (1 - p.fraction) / p.fraction)
-        return left < 90 ? "1 min" : "\(Int((left / 60).rounded())) min"
+        return left < 90 ? "1 min left" : "\(Int((left / 60).rounded())) min left"
     }
 }
 
@@ -240,7 +240,7 @@ struct AdjustMenu: View {
     var allOK: Bool { brightOK == true && whiteOK == true }
 
     var body: some View {
-        Step(title: "Adjust the monitor", body: "Do brightness first, then white. Then measure both again.")
+        Step(title: "Adjust the monitor", body: "Adjust brightness first.")
         VStack(spacing: 0) {
             row("Brightness", status: brightStatus, ok: brightOK, key: "3")
             Divider().padding(.leading, 48)
@@ -252,20 +252,20 @@ struct AdjustMenu: View {
             Spacer()
             if allOK {
                 Button("Start calibration") { m.send("7") }
-                    .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             } else {
-                Button("Start calibration anyway") { m.send("7") }
+                Button("Start calibration anyway") { m.send("7") }.buttonStyle(.link)
             }
         }
     }
 
     var brightStatus: String {
         guard let c = m.lastCheck, let t = c.brTarget, let cur = c.brCurrent, let e = c.brError else { return "Not measured" }
-        return String(format: "%.0f of %.0f nits, %@", cur, t, Fmt.pct(e))
+        return String(format: "%.0f of %.0f nits · %@", cur, t, Fmt.pct(e))
     }
     var whiteStatus: String {
         guard let de = m.lastCheck?.whiteDE else { return "Not measured" }
-        return String(format: "Color error %.1f, goal less than %.0f", de, Tolerance.whiteDE)
+        return String(format: "Color error %.1f · goal < %.0f", de, Tolerance.whiteDE)
     }
 
     private func row(_ name: String, status: String, ok: Bool?, key: String) -> some View {
@@ -294,7 +294,7 @@ struct WhiteCoach: View {
 
     var body: some View {
         Step(title: "White",
-             body: "Open the monitor menu. Find the red, green and blue gain. Change each one as shown, one or two steps at a time.",
+             body: "Open the monitor menu. Change the red, green and blue gain as shown.",
              more: "Start with all three at the neutral value, usually 50 or 100. A gain above neutral cuts off white: the reading stops but the picture keeps changing. Thus MatchCal only tells you to decrease gains.")
         if let w = m.liveWhite {
             HStack(alignment: .top, spacing: 12) {
@@ -302,25 +302,26 @@ struct WhiteCoach: View {
             }
             HStack(alignment: .center, spacing: 24) {
                 ErrorGauge(value: w.de, goal: Tolerance.whiteDE)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(String(format: "%.0f nits", w.br)).monospacedDigit()
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 2) {
+                    GridRow { Text(""); Text("x"); Text("y") }.foregroundStyle(.secondary)
+                    GridRow { Text("Now").foregroundStyle(.secondary); Text(String(format: "%.4f", w.x)); Text(String(format: "%.4f", w.y)) }
                     if let tx = w.tx, let ty = w.ty {
-                        Text(String(format: "x %.4f  y %.4f\ngoal x %.4f  y %.4f", w.x, w.y, tx, ty))
-                            .font(.caption.monospaced()).foregroundStyle(.secondary)
+                        GridRow { Text("Goal").foregroundStyle(.secondary); Text(String(format: "%.4f", tx)); Text(String(format: "%.4f", ty)) }
                     }
                 }
+                .font(.callout.monospacedDigit())
             }
             LiveTag()
             if w.de < Tolerance.whiteDE {
                 Button("Done") { m.continueKey() }
-                    .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             } else {
-                Button("Stop adjusting") { m.continueKey() }
+                Button("Back to menu") { m.continueKey() }
             }
         } else {
             Text("Waiting for a reading").foregroundStyle(.secondary)
         }
-        Toggle("Only decrease gains (safer)", isOn: $lowerOnly).font(.callout)
+        Toggle("Decrease gains only", isOn: $lowerOnly).font(.callout)
     }
 }
 
@@ -343,18 +344,16 @@ struct BrightCoach: View {
                     Text(ok ? "Correct" : b.dir == .up ? "Increase" : "Decrease").font(.title3.bold())
                     Text(String(format: "%.0f nits", b.current)).font(.title3.monospacedDigit())
                     if let t = b.target {
-                        Text(String(format: "goal %.0f to %.0f nits", t * (1 + Tolerance.brightnessAdjust.lowerBound / 100),
-                                    t * (1 + Tolerance.brightnessAdjust.upperBound / 100)))
-                            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(String(format: "Goal %.0f nits", t)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
             }
             LiveTag()
             if ok {
                 Button("Done") { m.continueKey() }
-                    .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             } else {
-                Button("Stop adjusting") { m.continueKey() }
+                Button("Back to menu") { m.continueKey() }
             }
         } else {
             Text("Waiting for a reading").foregroundStyle(.secondary)
@@ -395,7 +394,7 @@ struct ErrorGauge: View {
         let c: Color = value < goal ? .green : value < goal * 2 ? .orange : .red
         VStack(spacing: 0) {
             Text(String(format: "%.1f", value)).font(.system(size: 34, weight: .bold, design: .rounded)).foregroundStyle(c)
-            Text(String(format: "color error, goal < %.0f", goal)).font(.caption).foregroundStyle(.secondary)
+            Text(String(format: "Color error · goal < %.0f", goal)).font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -421,13 +420,10 @@ struct ResultPanel: View {
         switch m.lastRun {
         case .calibrate:
             if let icc = m.lastProfile {
-                Step(title: "Install the new profile",
-                     body: "The new profile is not in use yet. Keep the sensor on the screen. MatchCal checks the monitor after it installs the profile.")
-                Text("New profile · \(m.readInfo(icc).map { Fmt.date($0.created) } ?? icc.lastPathComponent)")
-                    .font(.callout).foregroundStyle(.secondary)
+                Step(title: "Install the new profile", body: "Keep the sensor on the screen.")
                 HStack {
                     Button("Install and check") { m.install(icc, on: id) { m.quickCheck(id) } }
-                        .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     Button("Install only") { m.install(icc, on: id) }
                 }
             } else {
