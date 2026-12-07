@@ -32,6 +32,7 @@ struct CalCurves {
     /// Loads the curves into the GPU output LUT now. Not persistent: ColorSync
     /// reloads the installed profile on sleep, display changes or logout.
     func apply(to display: CGDirectDisplayID) -> Bool {
+        guard Env.hardware else { return true }
         let r = rows.map { CGGammaValue($0[1]) }
         let g = rows.map { CGGammaValue($0[2]) }
         let b = rows.map { CGGammaValue($0[3]) }
@@ -42,6 +43,7 @@ struct CalCurves {
 enum Displays {
     /// True when the display's output LUT tops out near zero, i.e. the screen is blacked out.
     static func lutIsBlank(_ id: CGDirectDisplayID) -> Bool {
+        guard Env.hardware else { return false }
         var r = [CGGammaValue](repeating: 0, count: 1024), g = r, b = r
         var n: UInt32 = 0
         guard CGGetDisplayTransferByTable(id, 1024, &r, &g, &b, &n) == .success, n > 0 else { return false }
@@ -54,6 +56,7 @@ enum Displays {
     /// LUT reset (any process exiting, CGDisplayRestoreColorSyncSettings) then blacks the screen.
     @discardableResult
     static func reassertProfile(_ id: CGDirectDisplayID) -> Bool {
+        guard Env.hardware else { return true }
         guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return false }
         let cls = kColorSyncDisplayDeviceClass.takeUnretainedValue()
         guard let info = ColorSyncDeviceCopyDeviceInfo(cls, uuid)?.takeRetainedValue() as? [String: Any],
@@ -72,6 +75,11 @@ enum Displays {
         guard assign(factory) else { return false }
         usleep(300_000)
         return assign(custom ?? factory)
+    }
+
+    /// Drops every app-set LUT and reloads the installed profiles.
+    static func restoreColorSync() {
+        if Env.hardware { CGDisplayRestoreColorSyncSettings() }
     }
 
     /// Argyll numbers displays itself; match its reported bounds to CoreGraphics.

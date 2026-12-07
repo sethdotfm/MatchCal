@@ -1,0 +1,20 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parser tests
+        run: Tests/run-tests.sh
+      - name: Build universal app
+        run: ./build-app.sh
+      - name: Zip app
+        run: ditto -c -k --keepParent MatchCal.app MatchCal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatchCal
+          path: MatchCal.zip

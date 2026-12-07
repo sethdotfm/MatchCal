@@ -76,19 +76,8 @@ final class Model: ObservableObject {
     private var brightTarget: Double?
     private var pendingCR = false
 
-    static let outDir: URL = {
-        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MatchCal")
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d
-    }()
-
-    private static let presetFile: URL = {
-        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MatchCal")
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d.appendingPathComponent("presets.json")
-    }()
+    static var outDir: URL { Env.dataDir }
+    private static var presetFile: URL { Env.supportDir.appendingPathComponent("presets.json") }
 
     var argyllMissing: Bool { Argyll.binDir == nil }
 
@@ -96,12 +85,13 @@ final class Model: ObservableObject {
         loadPresets()
         refresh()
         loadInstalled()
+        if let s = Env.demoScene { Demo.apply(s, to: self) }
     }
 
     /// Picks up a profile installed in an earlier session, so trim works after a relaunch.
     private func loadInstalled() {
         guard !trimActive else { return }
-        installedProfile = UserDefaults.standard.string(forKey: "installed." + label(targetDisplay))
+        installedProfile = Env.defaults.string(forKey: "installed." + label(targetDisplay))
             .map { URL(fileURLWithPath: $0) }
             .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
     }
@@ -179,7 +169,7 @@ final class Model: ObservableObject {
         run("Installing profile", "dispwin", ["-d", targetDisplay, "-I", icc.path]) { [self] ok in
             if ok {
                 installedProfile = icc
-                UserDefaults.standard.set(icc.path, forKey: "installed." + label(targetDisplay))
+                Env.defaults.set(icc.path, forKey: "installed." + label(targetDisplay))
             }
         }
     }
@@ -208,13 +198,13 @@ final class Model: ObservableObject {
     }
     func cancel() {
         runner.stop()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { CGDisplayRestoreColorSyncSettings() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Displays.restoreColorSync() }
     }
 
     /// Called on quit: stop any Argyll run and put every display back on its installed profile.
     func shutdown() {
         runner.stopNow()
-        CGDisplayRestoreColorSyncSettings()
+        Displays.restoreColorSync()
         repairBlankScreens()
     }
 
@@ -238,7 +228,7 @@ final class Model: ObservableObject {
     /// Resets the display's LUT to linear, then loads the calibration MatchCal last installed on it.
     private func reloadLUT(_ d: Choice) {
         runTool("dispwin", ["-d", d.id, "-c"])
-        if let path = UserDefaults.standard.string(forKey: "installed." + d.label),
+        if let path = Env.defaults.string(forKey: "installed." + d.label),
            FileManager.default.fileExists(atPath: path) {
             runTool("dispwin", ["-d", d.id, path])
         }
@@ -313,7 +303,7 @@ final class Model: ObservableObject {
     func resetTrim() {
         trimActive = false
         trimR = 1; trimG = 1; trimB = 1
-        CGDisplayRestoreColorSyncSettings()
+        Displays.restoreColorSync()
     }
 
     func saveTrim() {
