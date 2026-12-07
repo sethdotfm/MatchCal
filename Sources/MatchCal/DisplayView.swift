@@ -30,6 +30,7 @@ struct DisplayView: View {
                 .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
+            .onAppear { if Env.demoScene == "trim" { scroll.scrollTo("profile", anchor: .bottom) } }
         }
         .onAppear {
             matchSource = m.displays.first { $0.id != id }?.id ?? ""
