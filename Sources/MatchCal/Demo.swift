@@ -61,7 +61,7 @@ enum Demo {
             let icc = Model.outDir.appendingPathComponent(name + ".icc")
             try? Data("demo".utf8).write(to: icc)
             let info = ProfileInfo(display: m.label(asus), target: t, mode: "e", adjustOSD: true, ccmx: nil,
-                                   created: Date().addingTimeInterval(-Double(i) * 16 * day))
+                                   created: Date().addingTimeInterval(-7200 - Double(i) * 16 * day))
             let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
             try? enc.encode(info).write(to: icc.deletingPathExtension().appendingPathExtension("json"))
             if i == 0 { Env.defaults.set(icc.path, forKey: "installed." + m.label(asus)) }

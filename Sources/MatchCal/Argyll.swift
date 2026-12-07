@@ -160,6 +160,8 @@ final class PTYRunner {
 
         // Plain read() on the master: once the child exits it returns 0 or EIO,
         // which marks the end. FileHandle.availableData would raise there instead.
+        do { try p.run() } catch { close(m); try? slave.close(); throw error }
+        try? slave.close()
         let src = DispatchSource.makeReadSource(fileDescriptor: m, queue: .main)
         src.setEventHandler { [weak self] in
             var buf = [UInt8](repeating: 0, count: 8192)
@@ -175,8 +177,6 @@ final class PTYRunner {
             p.waitUntilExit()
             onExit(p.terminationStatus)
         }
-        try p.run()
-        try? slave.close()
         process = p
         masterFD = m
         source = src

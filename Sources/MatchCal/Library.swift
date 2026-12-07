@@ -17,7 +17,7 @@ struct Target: Codable, Hashable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey { case name, x, y, nits, white, curve, note }
-    // Presets saved by 0.1 used "white" for brightness.
+    // "white" is the 0.1 key.
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
@@ -31,6 +31,11 @@ struct Target: Codable, Hashable, Identifiable {
         var c = e.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name); try c.encode(x, forKey: .x); try c.encode(y, forKey: .y)
         try c.encode(nits, forKey: .nits); try c.encode(curve, forKey: .curve); try c.encode(note, forKey: .note)
+    }
+
+    var isValid: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty
+            && (0.2...0.5).contains(x) && (0.2...0.5).contains(y) && (10...1000).contains(nits)
     }
 
     var whiteName: String {
@@ -61,6 +66,15 @@ struct Target: Codable, Hashable, Identifiable {
 
 enum Grade: String, Codable {
     case pass = "Pass", usable = "Usable", fail = "Fail"
+}
+
+/// Common desktop display QC limits. ΔE is CIEDE2000; brightness is percent of target.
+enum Tolerance {
+    static let whiteDE = 2.0
+    static let brightnessPass = 5.0
+    static let brightnessUsable = 10.0
+    /// While adjusting: a little high is fine, as the Mac can decrease brightness but not increase it.
+    static let brightnessAdjust = -2.0...6.0
 }
 
 /// Written next to each profile as <name>.json so the library can say what it was made for.
@@ -105,13 +119,11 @@ struct HistoryEntry: Codable, Identifiable, Hashable {
     static func == (a: Self, b: Self) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
 
-    /// Display QC limits commonly used for desktop monitors: white within 2 ΔE2000 and
-    /// brightness within 5% passes; double that is usable.
     static func grade(_ r: Reading, against t: Target) -> Grade {
         let de = ColorMath.whiteDE(x: r.x, y: r.y, tx: t.x, ty: t.y)
         let br = abs(r.white - t.nits) / t.nits * 100
-        if de < 2 && br <= 5 { return .pass }
-        if de < 4 && br <= 10 { return .usable }
+        if de < Tolerance.whiteDE && br <= Tolerance.brightnessPass { return .pass }
+        if de < Tolerance.whiteDE * 2 && br <= Tolerance.brightnessUsable { return .usable }
         return .fail
     }
 
@@ -130,8 +142,7 @@ struct HistoryEntry: Codable, Identifiable, Hashable {
 }
 
 enum ColorMath {
-    /// CIEDE2000 between a measured white and the target white, both at the same luminance,
-    /// in Lab relative to the target white. So this is a pure color (tint) error.
+    /// Tint only: both whites at equal luminance, Lab relative to the target white.
     static func whiteDE(x: Double, y: Double, tx: Double, ty: Double) -> Double {
         guard y > 0, ty > 0 else { return 0 }
         let w = (X: tx / ty, Y: 1.0, Z: (1 - tx - ty) / ty)
@@ -174,12 +185,15 @@ enum ColorMath {
     }
 }
 
-/// JSON files in the support folder.
 enum Store {
+    /// A file that does not decode moves aside, so the next save cannot erase it.
     static func load<T: Decodable>(_ name: String, as: T.Type) -> T? {
-        guard let d = try? Data(contentsOf: Env.supportDir.appendingPathComponent(name)) else { return nil }
+        let url = Env.supportDir.appendingPathComponent(name)
+        guard let d = try? Data(contentsOf: url) else { return nil }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        return try? dec.decode(T.self, from: d)
+        if let v = try? dec.decode(T.self, from: d) { return v }
+        try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))"))
+        return nil
     }
     static func save<T: Encodable>(_ v: T, _ name: String) {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]

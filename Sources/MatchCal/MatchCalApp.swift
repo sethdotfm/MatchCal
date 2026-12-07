@@ -59,8 +59,8 @@ struct RootView: View {
                     case .targets: TargetsView()
                     case .profiles: ProfilesView()
                     case .history: HistoryView()
-                    case nil: ContentUnavailableView("No monitors found", systemImage: "display",
-                                                     description: Text("Connect a monitor, then choose Screens › Refresh."))
+                    case nil: ContentUnavailableView("No monitors", systemImage: "display",
+                                                     description: Text("Connect a monitor. Then select Screens › Refresh."))
                     }
                 }
             }
@@ -96,16 +96,16 @@ struct Sidebar: View {
     private var sensorStatus: some View {
         VStack(alignment: .leading, spacing: 6) {
             if m.argyllMissing {
-                Label("ArgyllCMS isn't installed", systemImage: "exclamationmark.triangle.fill")
+                Label("ArgyllCMS is missing", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                Text("In Terminal: brew install argyll-cms").font(.caption).textSelection(.enabled)
+                Text("brew install argyll-cms").font(.caption.monospaced()).textSelection(.enabled)
             } else {
                 HStack(spacing: 6) {
                     Circle().fill(m.sensorName == nil ? Color.orange : Color.green).frame(width: 8, height: 8)
-                    Text(m.sensorName ?? "No sensor found").lineLimit(1)
+                    Text(m.sensorName ?? "No sensor").lineLimit(1)
                     Spacer()
                     Button { m.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.borderless).help("Look for monitors and the sensor again")
+                        .buttonStyle(.borderless).help("Refresh")
                         .disabled(m.busy)
                 }
                 .font(.callout)
@@ -129,16 +129,15 @@ struct MonitorRow: View {
         HStack {
             Image(systemName: m.isBuiltIn(id) ? "laptopcomputer" : "display")
             VStack(alignment: .leading, spacing: 1) {
-                Text(m.label(id)).lineLimit(1)
+                Text(m.name(id)).lineLimit(1)
                 Text(m.target(id).name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            if let e = m.latestEntry(id) { GradeBadge(grade: e.grade, small: true) }
+            StatusBadge(status: m.status(id), small: true)
         }
     }
 }
 
-// MARK: Shared pieces
 
 struct GradeBadge: View {
     let grade: Grade
@@ -150,6 +149,33 @@ struct GradeBadge: View {
             .padding(.horizontal, small ? 6 : 10).padding(.vertical, small ? 1 : 4)
             .foregroundStyle(.white)
             .background(color, in: Capsule())
+    }
+}
+
+struct StatusBadge: View {
+    let status: Model.Status
+    var small = false
+    var body: some View {
+        switch status {
+        case .pass: GradeBadge(grade: .pass, small: small)
+        case .usable: GradeBadge(grade: .usable, small: small)
+        case .fail: GradeBadge(grade: .fail, small: small)
+        case .unchecked: Pill(text: "Not checked", color: .secondary, small: small)
+        case .notCalibrated: Pill(text: "Not calibrated", color: .secondary, small: small)
+        }
+    }
+}
+
+struct Pill: View {
+    let text: String
+    let color: Color
+    var small = false
+    var body: some View {
+        Text(text)
+            .font(small ? .caption.bold() : .headline)
+            .padding(.horizontal, small ? 6 : 10).padding(.vertical, small ? 1 : 4)
+            .foregroundStyle(color)
+            .overlay(Capsule().stroke(color.opacity(0.6)))
     }
 }
 
@@ -177,6 +203,6 @@ struct Hint: View {
 }
 
 enum Fmt {
-    static func date(_ d: Date) -> String { d.formatted(date: .abbreviated, time: .shortened) }
+    static func date(_ d: Date) -> String { d.formatted(.dateTime.month(.abbreviated).day().hour().minute()) }
     static func pct(_ v: Double) -> String { String(format: "%+.1f%%", v) }
 }

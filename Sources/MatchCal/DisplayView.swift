@@ -1,7 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One monitor: what it's calibrated to, how it last checked out, and the buttons to change that.
 struct DisplayView: View {
     @EnvironmentObject var m: Model
     let id: String
@@ -14,59 +13,54 @@ struct DisplayView: View {
 
     var target: Target { m.target(id) }
     var installed: URL? { m.installedProfile(id) }
+    var status: Model.Status { m.status(id) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                targetCard
-                calibrateCard
-                checkCard
-                profileCard
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    header
+                    targetCard
+                    calibrateCard
+                    checkCard(scroll)
+                    profileCard.id("profile")
+                }
+                .padding(20)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            .padding(20)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity)
         }
         .onAppear {
             matchSource = m.displays.first { $0.id != id }?.id ?? ""
             matchMode = matchSource.isEmpty ? "" : m.mode(matchSource)
             custom = Target(name: "", x: target.x, y: target.y, nits: target.nits, curve: target.curve)
         }
-        .confirmationDialog("Put \(m.label(id)) back on its factory profile?", isPresented: $confirmRevert) {
-            Button("Revert to factory", role: .destructive) { m.revertToFactory(id) }
+        .confirmationDialog("Revert \(m.label(id)) to the factory profile?", isPresented: $confirmRevert) {
+            Button("Revert", role: .destructive) { m.revertToFactory(id) }
         } message: {
-            Text("MatchCal's calibration stops applying to this monitor. The profile stays in the library, so you can install it again.")
+            Text("The MatchCal profile stays in the library.")
         }
     }
 
     private var header: some View {
-        HStack(alignment: .top) {
+        HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(m.label(id)).font(.largeTitle.bold())
-                Text(statusLine).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let e = m.latestEntry(id) {
-                VStack(alignment: .trailing, spacing: 4) {
-                    GradeBadge(grade: e.grade)
-                    Text("Last check \(Fmt.date(e.date))").font(.caption).foregroundStyle(.secondary)
+                Text(m.name(id)).font(.largeTitle.bold())
+                if let p = installed {
+                    let info = m.readInfo(p)
+                    Text("\(info?.target.name ?? "Custom target") · \(info.map { Fmt.date($0.created) } ?? p.lastPathComponent)")
+                        .foregroundStyle(.secondary)
                 }
             }
+            Spacer()
+            StatusBadge(status: status)
         }
-    }
-
-    private var statusLine: String {
-        guard let p = installed else { return "Not calibrated with MatchCal yet." }
-        let info = m.readInfo(p)
-        return "Calibrated to \(info?.target.name ?? "a custom target")" + (info.map { " on \(Fmt.date($0.created))" } ?? "") + "."
     }
 
     // MARK: Target
 
     private var targetCard: some View {
-        Card(title: "1. Target", systemImage: "scope") {
-            Hint("The standard this monitor should hit. Reference monitors in the studio use Rec.709 broadcast.")
+        Card(title: "Target", systemImage: "scope") {
             Picker("Target", selection: Binding(get: { target.name }, set: { n in m.update(id) { $0.target = n } })) {
                 Section("Standards") { ForEach(Target.builtIns) { Text($0.name).tag($0.name) } }
                 if !m.userTargets.isEmpty {
@@ -74,15 +68,20 @@ struct DisplayView: View {
                 }
             }
             .labelsHidden()
-            .frame(maxWidth: 320)
-            HStack(spacing: 18) {
-                spec("White", target.whiteName)
-                spec("Brightness", "\(Int(target.nits.rounded())) nits")
-                spec("Tone curve", target.curve.short)
+            .fixedSize()
+            Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 2) {
+                GridRow {
+                    Text("White"); Text("Brightness"); Text("Tone curve")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                GridRow {
+                    Text(target.whiteName); Text("\(Int(target.nits.rounded())) nits"); Text(target.curve.short)
+                }
+                .font(.title3.weight(.medium))
             }
             if !target.note.isEmpty { Hint(target.note) }
 
-            DisclosureGroup("Match another screen or enter values", isExpanded: $showMore) {
+            DisclosureGroup("Other targets", isExpanded: $showMore) {
                 VStack(alignment: .leading, spacing: 14) {
                     matchScreen
                     Divider()
@@ -93,135 +92,139 @@ struct DisplayView: View {
         }
     }
 
-    private func spec(_ k: String, _ v: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(k).font(.caption).foregroundStyle(.secondary)
-            Text(v).font(.title3.weight(.medium))
-        }
-    }
-
     private var matchScreen: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Match another screen").font(.subheadline.bold())
-            Hint("Measures another screen's white and brightness and saves them as a target. The sensor misreads some screens, the MacBook's XDR display among them, so prefer a standard when you can.")
-            HStack {
+        Form {
+            Section {
                 Picker("Screen", selection: $matchSource) {
                     ForEach(m.displays.filter { $0.id != id }) { Text($0.label).tag($0.id) }
                 }
-                .frame(maxWidth: 280)
                 .onChange(of: matchSource) { matchMode = m.mode(matchSource) }
-                Button("Measure") { m.measureScreen(matchSource, mode: matchMode, for: id) }
-                    .disabled(m.busy || matchSource.isEmpty)
+                Picker("Screen type", selection: $matchMode) {
+                    ForEach(m.modes) { Text($0.label).tag($0.id) }
+                }
+                HStack {
+                    Button("Measure") { m.measureScreen(matchSource, mode: matchMode, for: id) }
+                        .disabled(m.busy || matchSource.isEmpty)
+                    Hint("The sensor can misread some screens, for example the MacBook XDR. Use a standard if possible.")
+                }
+            } header: {
+                Text("Match a screen").font(.subheadline.bold())
             }
-            Picker("Its screen type", selection: $matchMode) {
-                ForEach(m.modes) { Text($0.label).tag($0.id) }
-            }
-            .frame(maxWidth: 480)
         }
+        .formStyle(.columns)
     }
 
     private var customValues: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Enter values").font(.subheadline.bold())
-            HStack(spacing: 12) {
-                num("White x", $custom.x, 4)
-                num("y", $custom.y, 4)
-                num("Nits", $custom.nits, 1)
-            }
-            Picker("Tone curve", selection: $custom.curve) {
-                ForEach(ToneCurve.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .frame(maxWidth: 360)
-            HStack {
-                TextField("Name, for example Edit bay 3", text: $custom.name).frame(maxWidth: 260)
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    num("x", $custom.x, 4)
+                    num("y", $custom.y, 4)
+                    num("nits", $custom.nits, 1)
+                }
+                Picker("Tone curve", selection: $custom.curve) {
+                    ForEach(ToneCurve.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .fixedSize()
+                TextField("Name", text: $custom.name, prompt: Text("Edit bay 3")).frame(maxWidth: 260)
                 Button("Save and use") {
-                    m.saveTarget(custom)
-                    m.update(id) { $0.target = custom.name.trimmingCharacters(in: .whitespaces) }
+                    var t = custom
+                    t.name = t.name.trimmingCharacters(in: .whitespaces)
+                    m.saveTarget(t)
+                    m.update(id) { $0.target = t.name }
                 }
                 .disabled(customInvalid)
-            }
-            if Target.builtIns.contains(where: { $0.name == custom.name }) {
-                Hint("That name belongs to a standard. Pick another.")
+            } header: {
+                Text("Enter values").font(.subheadline.bold())
             }
         }
+        .formStyle(.columns)
     }
 
     private var customInvalid: Bool {
         let n = custom.name.trimmingCharacters(in: .whitespaces)
-        return n.isEmpty || Target.builtIns.contains { $0.name == n }
-            || !(0.2...0.5).contains(custom.x) || !(0.2...0.5).contains(custom.y) || !(10...1000).contains(custom.nits)
+        return !custom.isValid || Target.builtIns.contains { $0.name == n }
     }
 
     private func num(_ title: String, _ v: Binding<Double>, _ digits: Int) -> some View {
-        HStack(spacing: 4) {
-            Text(title).foregroundStyle(.secondary)
-            TextField(title, value: v, format: .number.precision(.fractionLength(digits))).frame(width: 72)
+        LabeledContent(title) {
+            TextField(title, value: v, format: .number.precision(.fractionLength(digits)))
+                .labelsHidden().frame(width: 72)
         }
     }
 
     // MARK: Calibrate
 
     private var calibrateCard: some View {
-        Card(title: "2. Calibrate", systemImage: "slider.horizontal.3") {
-            Hint("About 15 minutes. You'll need the sensor and the monitor's own menu buttons. MatchCal tells you what to do at each step.")
-            Button {
-                m.calibrate(id)
-            } label: {
-                Label("Calibrate to \(target.name)", systemImage: "play.fill").padding(.horizontal, 6)
+        Card(title: "Calibrate", systemImage: "slider.horizontal.3") {
+            Hint("Approximately 15 minutes. You need the sensor and the monitor buttons.")
+            Group {
+                if status == .pass {
+                    Button("Calibrate again") { m.calibrate(id) }
+                } else {
+                    Button { m.calibrate(id) } label: { Label("Calibrate to \(target.name)", systemImage: "play.fill") }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                }
             }
-            .buttonStyle(.borderedProminent).controlSize(.large)
             .disabled(m.busy || m.argyllMissing || m.sensorName == nil)
             if m.sensorName == nil && !m.argyllMissing {
-                Hint("Plug in the sensor, then click the refresh button at the bottom of the sidebar.")
+                Label("Connect the sensor.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
             DisclosureGroup("Advanced", isExpanded: $showAdvanced) { advanced.padding(.top, 8) }
         }
     }
 
     private var advanced: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        Form {
             Picker("Screen type", selection: Binding(get: { m.mode(id) }, set: { v in m.update(id) { $0.mode = v } })) {
                 ForEach(m.modes) { Text($0.label).tag($0.id) }
             }
-            .frame(maxWidth: 520)
-            Hint("Tells the sensor what kind of backlight this monitor has. The wrong type tints the result.")
+            .fixedSize()
             Picker("Method", selection: Binding(get: { m.settings(id).adjustOSD }, set: { v in m.update(id) { $0.adjustOSD = v } })) {
-                Text("Adjust the monitor's menu first, then the Mac corrects the rest").tag(true)
-                Text("Mac only, don't touch the monitor").tag(false)
+                Text("Monitor buttons, then Mac").tag(true)
+                Text("Mac only").tag(false)
             }
-            .frame(maxWidth: 520)
-            Hint("Adjusting the monitor first keeps gradients smoothest. Use Mac only when the monitor has no color controls.")
-            HStack {
-                Text("Correction file")
-                Text(m.settings(id).ccmx.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "None")
-                    .foregroundStyle(.secondary)
-                Button("Choose…") { chooseCCMX() }
-                if m.settings(id).ccmx != nil { Button("Clear") { m.update(id) { $0.ccmx = nil } } }
+            .pickerStyle(.radioGroup)
+            LabeledContent("Correction") {
+                HStack {
+                    Text(m.settings(id).ccmx.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "None")
+                        .foregroundStyle(.secondary)
+                    Button("Choose…") { chooseCCMX() }
+                    if m.settings(id).ccmx != nil { Button("Clear") { m.update(id) { $0.ccmx = nil } } }
+                }
             }
-            Hint("A .ccmx file corrects the sensor for one monitor model. Make one with a spectrophotometer, or download one for your sensor and monitor.")
+            .help("A .ccmx file corrects the sensor for one monitor model.")
         }
+        .formStyle(.columns)
     }
 
     private func chooseCCMX() {
         let p = NSOpenPanel()
         p.allowedContentTypes = [UTType(filenameExtension: "ccmx") ?? .data]
-        if p.runModal() == .OK, let u = p.url { m.update(id) { $0.ccmx = u.path } }
+        if p.runModal() == .OK, let u = p.url { m.setCCMX(id, u) }
     }
 
     // MARK: Check
 
-    private var checkCard: some View {
-        Card(title: "3. Check", systemImage: "checkmark.seal") {
-            Hint("Measures the monitor as it is now and compares it with \(m.checkTarget(id).name). Run it after calibrating, and every few weeks to catch drift.")
+    private func checkCard(_ scroll: ScrollViewProxy) -> some View {
+        Card(title: "Check", systemImage: "checkmark.seal") {
             HStack {
-                Button("Quick check") { m.quickCheck(id) }
-                    .help("White and brightness. About a minute.")
-                Button("Grayscale check") { m.grayCheck(id) }
-                    .help("A ramp from black to white. A few minutes.")
-                    .disabled(installed == nil)
+                if status == .pass {
+                    Button("Quick check") { m.quickCheck(id) }
+                } else {
+                    Button("Quick check") { m.quickCheck(id) }.buttonStyle(.borderedProminent)
+                }
+                Button("Grayscale check") { m.grayCheck(id) }.disabled(installed == nil)
+                    .help(installed == nil ? "Calibrate first." : "Approximately 3 minutes.")
             }
             .disabled(m.busy || m.argyllMissing || m.sensorName == nil)
-            if let e = m.latestEntry(id) { ResultSummary(entry: e, compact: true) }
+            if let e = m.latestEntry(id) {
+                ResultSummary(entry: e, compact: true)
+                if e.grade != .pass && installed != nil {
+                    Button("Fine-tune by eye") { withAnimation { scroll.scrollTo("profile", anchor: .top) } }
+                        .buttonStyle(.link)
+                }
+            }
         }
     }
 
@@ -229,8 +232,7 @@ struct DisplayView: View {
 
     private var profileCard: some View {
         Card(title: "Profile", systemImage: "doc.badge.gearshape") {
-            if let p = installed {
-                Text(p.deletingPathExtension().lastPathComponent).font(.callout.monospaced()).textSelection(.enabled)
+            if installed != nil {
                 HStack {
                     Button("Show in library") { m.pane = .profiles }
                     Button("Revert to factory…") { confirmRevert = true }
@@ -239,87 +241,84 @@ struct DisplayView: View {
                 Divider()
                 TrimPanel(id: id)
             } else {
-                Hint("No MatchCal profile installed. Calibrate, or install one from the profile library.")
-                Button("Open profile library") { m.pane = .profiles }
+                HStack {
+                    Text("No MatchCal profile.").foregroundStyle(.secondary)
+                    Button("Open library") { m.pane = .profiles }
+                }
             }
         }
     }
 }
 
-/// Live R, G and B trim on top of the installed calibration, for screens that measure right but look wrong.
 struct TrimPanel: View {
     @EnvironmentObject var m: Model
     let id: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Visual trim").font(.subheadline.bold())
+            Text("Fine-tune by eye").font(.subheadline.bold())
             if m.trimActive && m.trimDisplayID == id {
-                slider("Red", $m.trimR, .red)
-                slider("Green", $m.trimG, .green)
-                slider("Blue", $m.trimB, .blue)
-                Hint("Too warm or orange: lower Red. Too blue: lower Blue. Pink: lower Red and Blue a little. Green: lower Green.")
+                Grid(alignment: .leading, verticalSpacing: 6) {
+                    slider("Red", $m.trimR, .red)
+                    slider("Green", $m.trimG, .green)
+                    slider("Blue", $m.trimB, .blue)
+                }
+                Hint("Too warm: decrease red. Too blue: decrease blue. Pink: decrease red and blue. Green: decrease green.")
                 HStack {
                     Button("Cancel") { m.resetTrim() }
                     Button("Save and install") { m.saveTrim() }.buttonStyle(.borderedProminent)
                 }
             } else {
-                Hint("If this monitor checks out but still looks different from the reference beside it, nudge it by eye. Changes show live.")
-                Button("Start visual trim") { m.startTrim(id) }.disabled(m.busy || m.trimActive)
+                HStack {
+                    Button("Start") { m.startTrim(id) }.disabled(m.busy || m.trimActive)
+                    Hint("Use this if the check passes but the monitor looks different from the reference.")
+                }
             }
             if let msg = m.trimMessage { Hint(msg) }
         }
     }
 
     private func slider(_ name: String, _ v: Binding<Double>, _ c: Color) -> some View {
-        HStack {
-            Text(name).frame(width: 46, alignment: .leading)
+        GridRow {
+            Text(name)
             Slider(value: v, in: 0.85...1.0).tint(c)
-            Text(String(format: "%.1f%%", v.wrappedValue * 100))
-                .font(.body.monospacedDigit()).frame(width: 56, alignment: .trailing)
+            Text(String(format: "%.1f%%", v.wrappedValue * 100)).monospacedDigit()
+                .gridColumnAlignment(.trailing)
             Stepper("", value: v, in: 0.85...1.0, step: 0.001).labelsHidden()
         }
     }
 }
 
-/// Verdict, a plain sentence, then the numbers.
 struct ResultSummary: View {
     let entry: HistoryEntry
     var compact = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
             GradeBadge(grade: entry.grade, small: compact)
             VStack(alignment: .leading, spacing: 4) {
-                Text(sentence).fixedSize(horizontal: false, vertical: true)
+                Text(sentence)
                 Text(numbers).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                if !compact {
-                    Text("\(entry.kind.rawValue) · \(Fmt.date(entry.date)) · target \(entry.target.name)")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Text("\(entry.kind.rawValue) · \(Fmt.date(entry.date))").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
     var sentence: String {
         var parts: [String] = []
-        if let g = entry.gray {
-            parts.append(g.avgDE < 1 ? "Grays track the target closely." : g.avgDE < 2 ? "Grays are close to the target." : "Grays are visibly off the target.")
-        }
-        if let de = entry.whiteDE {
-            parts.append(de < 1 ? "White matches." : de < 2 ? "White is very close." : de < 4 ? "White is slightly tinted." : "White is clearly tinted.")
-        }
+        if let g = entry.gray { parts.append(g.grade == .pass ? "Grays are correct." : "Grays are not correct.") }
+        if let de = entry.whiteDE { parts.append(de < Tolerance.whiteDE ? "White is correct." : "White has a tint.") }
         if let b = entry.brightnessError {
-            parts.append(abs(b) <= 5 ? "Brightness is on target." : "Brightness is \(Int(abs(b).rounded()))% \(b < 0 ? "low" : "high").")
+            parts.append(abs(b) <= Tolerance.brightnessPass ? "Brightness is correct." : "Brightness is \(Int(abs(b).rounded()))% too \(b < 0 ? "low" : "high").")
         }
         return parts.joined(separator: " ")
     }
 
     var numbers: String {
         var parts: [String] = []
-        if let de = entry.whiteDE { parts.append(String(format: "white error %.1f", de)) }
-        if let g = entry.gray { parts.append(String(format: "gray error avg %.1f, worst %.1f", g.avgDE, g.maxDE)) }
-        if let r = entry.reading { parts.append(String(format: "%.1f of %.0f nits", r.white, entry.target.nits)) }
+        if let g = entry.gray { parts.append(String(format: "gray error %.1f avg, %.1f max", g.avgDE, g.maxDE)) }
+        else if let de = entry.whiteDE { parts.append(String(format: "color error %.1f", de)) }
+        if let r = entry.reading { parts.append(String(format: "%.0f of %.0f nits", r.white, entry.target.nits)) }
         return parts.joined(separator: " · ")
     }
 }

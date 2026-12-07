@@ -25,7 +25,6 @@ final class Model: ObservableObject {
     @Published var task: String?
     @Published var runOpen = false
     @Published var runOK: Bool?
-    @Published var waitingForKey = false
     @Published var phase: Phase = .idle
     @Published var liveWhite: LiveWhite?
     @Published var liveBright: LiveBright?
@@ -80,7 +79,13 @@ final class Model: ObservableObject {
 
     func refresh() {
         let found = Argyll.discover()
-        displays = found.displays
+        // Two monitors of one model get one label from Argyll; settings are keyed by label.
+        var count: [String: Int] = [:]
+        displays = found.displays.map { d in
+            count[d.label, default: 0] += 1
+            let n = count[d.label]!
+            return n == 1 ? d : Choice(id: d.id, label: "\(d.label) (\(n))", bounds: d.bounds)
+        }
         instruments = found.instruments.filter { !$0.label.hasPrefix("/dev/") }
         var seen = Set<String>()
         modes = found.modes.filter { seen.insert($0.id).inserted }.map { Choice(id: $0.id, label: Self.modeLabel($0)) }
@@ -91,7 +96,6 @@ final class Model: ObservableObject {
         pane = (displays.first { !$0.label.hasPrefix("Built-in") } ?? displays.first).map { .display($0.id) }
     }
 
-    /// "usb1: (Datacolor SpyderX)" reads as "Datacolor SpyderX".
     var sensorName: String? {
         guard let c = instruments.first(where: { $0.id == instrument }) ?? instruments.first else { return nil }
         return c.label.firstMatch(of: /\((.+)\)/).map { String($0.1) } ?? c.label
@@ -109,6 +113,8 @@ final class Model: ObservableObject {
     }
 
     func label(_ id: String) -> String { displays.first { $0.id == id }?.label ?? "Display \(id)" }
+    /// For display only; label(_:) is the storage key.
+    func name(_ id: String) -> String { label(id).replacingOccurrences(of: "Built-in Retina Display", with: "Built-in display") }
     func isBuiltIn(_ id: String) -> Bool { label(id).hasPrefix("Built-in") }
 
     // MARK: Per-display memory
@@ -133,6 +139,26 @@ final class Model: ObservableObject {
         return allTargets.first { $0.name == name } ?? Target.builtIns[0]
     }
 
+    /// Keeps a copy, so the original can move.
+    func setCCMX(_ id: String, _ src: URL) {
+        let dir = Env.supportDir.appendingPathComponent("ccmx")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dst = dir.appendingPathComponent(label(id) + " " + src.lastPathComponent)
+        if src.standardizedFileURL != dst.standardizedFileURL {
+            try? FileManager.default.removeItem(at: dst)
+            guard (try? FileManager.default.copyItem(at: src, to: dst)) != nil else { return }
+        }
+        update(id) { $0.ccmx = dst.path }
+    }
+
+    private func baseArgs(_ id: String, mode: String? = nil) -> [String] {
+        ["-v", "-d", id, "-c", instrument, "-y", mode ?? self.mode(id)] + ccmxArgs(id)
+    }
+
+    private static func targetArgs(_ t: Target) -> [String] {
+        ["-w", String(format: "%.4f,%.4f", t.x, t.y), "-b", String(format: "%.1f", t.nits)] + t.curve.args
+    }
+
     func ccmxArgs(_ id: String) -> [String] {
         guard let p = settings(id).ccmx, FileManager.default.fileExists(atPath: p) else { return [] }
         return ["-X", p]
@@ -144,20 +170,31 @@ final class Model: ObservableObject {
             .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
     }
 
+    /// Checks made before the installed profile don't describe it.
     func latestEntry(_ id: String) -> HistoryEntry? {
-        history.last { $0.display == label(id) }
+        let since = installedProfile(id).flatMap(readInfo)?.created ?? .distantPast
+        return history.last { $0.display == label(id) && $0.date >= since }
+    }
+
+    enum Status { case notCalibrated, unchecked, pass, usable, fail }
+    func status(_ id: String) -> Status {
+        if let e = latestEntry(id) {
+            switch e.grade { case .pass: return .pass; case .usable: return .usable; case .fail: return .fail }
+        }
+        return installedProfile(id) == nil ? .notCalibrated : .unchecked
     }
 
     // MARK: Steps
 
-    /// Measures a screen and saves its white as a target named after it, for "match another screen".
     func measureScreen(_ source: String, mode: String, for targetDisplay: String) {
+        guard !busy else { return }
         lastRun = .measure
         activeDisplay = source
         measured = nil
+        runTarget = nil
         let curve = target(targetDisplay).curve
         run("Measuring \(label(source))", "dispcal",
-            ["-v", "-d", source, "-c", instrument, "-y", mode] + ccmxArgs(source) + ["-r"]) { [self] ok in
+            baseArgs(source, mode: mode) + ["-r"]) { [self] ok in
             guard ok, let r = Reading.parse(runText) else { return appendLine("✗ No reading found") }
             measured = r
             let t = Target(name: "Match \(label(source))", x: r.x, y: r.y, nits: (r.white * 10).rounded() / 10, curve: curve,
@@ -169,12 +206,11 @@ final class Model: ObservableObject {
     }
 
     func calibrate(_ id: String) {
+        guard !busy else { return }
         let t = target(id)
         let s = settings(id)
         let name = profileName(id, t)
-        var args = ["-v", "-d", id, "-c", instrument, "-y", mode(id)] + ccmxArgs(id)
-        args += ["-w", String(format: "%.4f,%.4f", t.x, t.y), "-b", String(format: "%.1f", t.nits)]
-        args += t.curve.args
+        var args = baseArgs(id) + Self.targetArgs(t)
         if !s.adjustOSD { args.append("-m") }
         args += ["-q", "m", "-o", "-O", "\(label(id)) \(t.name) \(Self.dateText(Date()))", name]
         lastProfile = nil
@@ -193,6 +229,7 @@ final class Model: ObservableObject {
     }
 
     func install(_ icc: URL, on id: String, then next: (() -> Void)? = nil) {
+        guard !busy else { return }
         // dispwin copies into this folder and fails if it's missing, which it is on a fresh account.
         let userProfiles = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/ColorSync/Profiles")
         if Env.hardware { try? FileManager.default.createDirectory(at: userProfiles, withIntermediateDirectories: true) }
@@ -212,13 +249,14 @@ final class Model: ObservableObject {
     }
 
     func quickCheck(_ id: String) {
+        guard !busy else { return }
         let t = checkTarget(id)
         activeDisplay = id
         lastRun = .quick
         runTarget = t
         lastEntry = nil
         run("Checking \(label(id))", "dispcal",
-            ["-v", "-d", id, "-c", instrument, "-y", mode(id)] + ccmxArgs(id) + ["-r"]) { [self] ok in
+            baseArgs(id) + ["-r"]) { [self] ok in
             guard ok, let r = Reading.parse(runText) else { return appendLine("✗ No reading found") }
             record(HistoryEntry(date: Date(), display: label(id), kind: .quick, target: t,
                                 profile: installedProfile(id)?.deletingPathExtension().lastPathComponent,
@@ -228,15 +266,14 @@ final class Model: ObservableObject {
 
     /// dispcal -z measures a gray ramp through the installed calibration and compares it with the target.
     func grayCheck(_ id: String) {
+        guard !busy else { return }
         let t = checkTarget(id)
         activeDisplay = id
         lastRun = .gray
         runTarget = t
         lastEntry = nil
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("matchcal_verify").path
-        var args = ["-v", "-d", id, "-c", instrument, "-y", mode(id)] + ccmxArgs(id)
-        args += ["-w", String(format: "%.4f,%.4f", t.x, t.y), "-b", String(format: "%.1f", t.nits)]
-        args += t.curve.args + ["-m", "-z", scratch]
+        let args = baseArgs(id) + Self.targetArgs(t) + ["-m", "-z", scratch]
         run("Grayscale check on \(label(id))", "dispcal", args) { [self] ok in
             guard ok, let g = GrayCheck.parse(runText) else { return appendLine("✗ No verify result found") }
             record(HistoryEntry(date: Date(), display: label(id), kind: .gray, target: t,
@@ -254,9 +291,9 @@ final class Model: ObservableObject {
     func revertToFactory(_ id: String) {
         guard let cg = Displays.cgID(for: displays.first { $0.id == id }?.bounds) else { return }
         if trimActive && trimDisplayID == id { resetTrim() }
-        Displays.revertToFactory(cg)
+        guard Displays.revertToFactory(cg) else { return appendLine("✗ macOS refused the factory profile for \(label(id)).") }
         Env.defaults.removeObject(forKey: "installed." + label(id))
-        appendLine("Put \(label(id)) back on its factory profile.")
+        appendLine("\(label(id)) uses its factory profile.")
         objectWillChange.send()
     }
 
@@ -282,7 +319,6 @@ final class Model: ObservableObject {
         phase = .idle
     }
 
-    /// Called on quit: stop any Argyll run and put every display back on its installed profile.
     func shutdown() {
         runner.stopNow()
         Displays.restoreColorSync()
@@ -306,7 +342,6 @@ final class Model: ObservableObject {
         return fixed
     }
 
-    /// Resets the display's LUT to linear, then loads the calibration MatchCal last installed on it.
     private func reloadLUT(_ d: Choice) {
         guard Env.hardware else { return }
         runTool("dispwin", ["-d", d.id, "-c"])
@@ -372,10 +407,11 @@ final class Model: ObservableObject {
         try enc.encode(userTargets).write(to: url, options: .atomic)
     }
 
-    /// Returns how many targets were added or replaced.
     func importTargets(from url: URL) throws -> Int {
         let list = try JSONDecoder().decode([Target].self, from: Data(contentsOf: url))
-        let usable = list.filter { t in !Target.builtIns.contains { $0.name == t.name } }
+        let usable = list.filter { t in
+            !Target.builtIns.contains { $0.name == t.name } && t.isValid
+        }
         usable.forEach(saveTarget)
         return usable.count
     }
@@ -403,12 +439,11 @@ final class Model: ObservableObject {
         try? enc.encode(info).write(to: icc.deletingPathExtension().appendingPathExtension("json"))
     }
 
-    /// Displays this profile is installed on, by MatchCal's record.
     func installedOn(_ p: ProfileRecord) -> [String] {
-        displays.filter { installedProfile($0.id) == p.url }.map(\.label)
+        let path = p.url.resolvingSymlinksInPath().path
+        return displays.filter { installedProfile($0.id)?.resolvingSymlinksInPath().path == path }.map(\.label)
     }
 
-    /// Moves the profile and its side files to the Trash, so a mistake can be undone in Finder.
     func trash(_ p: ProfileRecord) {
         let base = p.url.deletingPathExtension()
         for ext in ["icc", "cal", "json", "ti3"] {
@@ -432,7 +467,6 @@ final class Model: ObservableObject {
 
     // MARK: Visual trim
 
-    /// Trims on top of the installed profile's own curves, so preview and saved file agree.
     func startTrim(_ id: String) {
         guard let icc = installedProfile(id) else { return }
         guard Env.hardware else {
@@ -443,11 +477,11 @@ final class Model: ObservableObject {
         let (code, out) = runTool("iccvcgt", ["-x", icc.path, base.path])
         guard code == 0, let text = try? String(contentsOf: base, encoding: .utf8),
               let cal = CalCurves(text: text) else {
-            trimMessage = "Couldn't read the profile's calibration curves. \(out)"
+            trimMessage = "MatchCal cannot read the calibration curves. \(out)"
             return
         }
         guard Displays.cgID(for: displays.first { $0.id == id }?.bounds) != nil else {
-            trimMessage = "Couldn't match this monitor to macOS. Click Refresh."
+            trimMessage = "MatchCal cannot find this monitor. Select Screens › Refresh."
             return
         }
         trimBase = cal
@@ -471,12 +505,14 @@ final class Model: ObservableObject {
         Displays.restoreColorSync()
     }
 
-    /// Saves the trim as a new profile beside the original and installs it.
     func saveTrim() {
         guard let base = trimBase, let icc = trimSource else { return }
-        let stem = icc.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "_trim$", with: "", options: .regularExpression)
-        let cal = Self.outDir.appendingPathComponent(stem + "_trim.cal")
-        let out = Self.outDir.appendingPathComponent(stem + "_trim.icc")
+        let stem = icc.deletingPathExtension().lastPathComponent
+            .replacingOccurrences(of: "_trim_[0-9]+$", with: "", options: .regularExpression)
+        let f = DateFormatter(); f.dateFormat = "HHmmss"
+        let name = "\(stem)_trim_\(f.string(from: Date()))"
+        let cal = Self.outDir.appendingPathComponent(name + ".cal")
+        let out = Self.outDir.appendingPathComponent(name + ".icc")
         do { try base.scaled(trimR, trimG, trimB).text.write(to: cal, atomically: true, encoding: .utf8) }
         catch { trimMessage = error.localizedDescription; return }
         let (code, msg) = runTool("iccvcgt", ["-i", icc.path, cal.path, out.path])
@@ -508,6 +544,8 @@ final class Model: ObservableObject {
         brightTarget = nil
         lastCheck = nil
         sawPlacement = false
+        liveCount = 0
+        pendingCR = false
         phase = .working
         liveWhite = nil
         liveBright = nil
@@ -524,7 +562,6 @@ final class Model: ObservableObject {
                                }
                                self.appendLine(code == 0 ? "✓ Finished" : "✗ Exited with code \(code)")
                                self.task = nil
-                               self.waitingForKey = false
                                self.phase = .finished
                                self.runOK = code == 0
                                self.liveWhite = nil
@@ -536,6 +573,7 @@ final class Model: ObservableObject {
             task = nil
             runOK = false
             phase = .finished
+            done(false)
         }
     }
 
@@ -559,8 +597,6 @@ final class Model: ObservableObject {
         }
         if log.count > 4000 { log.removeFirst(log.count - 4000) }
         let lastLine = log.last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
-        let last = lastLine.lowercased()
-        waitingForKey = ["any other key", "select a number", "hit esc", "or q to", "press 1 .."].contains { last.contains($0) }
 
         // A live reading line identifies its step by itself, even after a stray key
         // press has hidden the step's heading from the marker scan.

@@ -89,13 +89,6 @@ enum Displays {
         return assign(p.factory, p.uuid)
     }
 
-    /// File name of the profile macOS is using for the display now.
-    static func currentProfileName(_ id: CGDirectDisplayID) -> String? {
-        guard Env.hardware else { return nil }
-        guard let p = profiles(id) else { return nil }
-        return (p.custom ?? p.factory).deletingPathExtension().lastPathComponent
-    }
-
     /// Drops every app-set LUT and reloads the installed profiles.
     static func restoreColorSync() {
         if Env.hardware { CGDisplayRestoreColorSyncSettings() }

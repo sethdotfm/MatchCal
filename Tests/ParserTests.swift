@@ -71,6 +71,20 @@ struct ParserTests {
         let decoded = try? JSONDecoder().decode([Target].self, from: Data(old.utf8))
         check(decoded?.first?.nits == 120 && decoded?.first?.curve == .srgb, "decode 0.1 preset")
 
+        check(HistoryEntry.grade(Reading(x: 0.3131, y: 0.3285, white: 108), against: rec) == .usable, "grade usable")
+
+        // CSV quotes text fields and keeps one row per entry.
+        let e = HistoryEntry(date: Date(timeIntervalSince1970: 0), display: "ASUS \"PA\"", kind: .quick, target: rec,
+                             profile: nil, reading: Reading(x: 0.3131, y: 0.3285, white: 98.6), gray: nil, grade: .pass)
+        check(e.csvRow.split(separator: ",", omittingEmptySubsequences: false).count == HistoryEntry.csvHeader.split(separator: ",").count, "csv columns")
+        check(e.csvRow.contains("\"ASUS \"\"PA\"\"\"") && e.csvRow.hasSuffix("Pass"), "csv quoting")
+
+        // .cal round trip keeps the header and scales channels.
+        let cal = "CAL\n\nBEGIN_DATA_FORMAT\nRGB_I RGB_R RGB_G RGB_B\nEND_DATA_FORMAT\n\nNUMBER_OF_SETS 2\nBEGIN_DATA\n0.0 0.0 0.0 0.0\n1.0 1.0 0.9 0.8\nEND_DATA\n"
+        let c1 = CalCurves(text: cal)?.scaled(0.5, 1, 1)
+        check(c1?.rows.last == [1, 0.5, 0.9, 0.8], "cal scale")
+        check(CalCurves(text: c1?.text ?? "")?.rows.count == 2, "cal round trip")
+
         print(failures == 0 ? "All parser tests passed" : "\(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)
     }

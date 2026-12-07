@@ -13,12 +13,10 @@ struct TargetsView: View {
                 ForEach(Target.builtIns) { row($0) }
             } header: {
                 Text("Standards")
-            } footer: {
-                Text("Built in. Every studio Mac running MatchCal has the same ones.")
             }
             Section {
                 if m.userTargets.isEmpty {
-                    Text("None yet. Save one from a monitor's page, under \"Match another screen or enter values\", or import a file from another Mac.")
+                    Text("None. Make one on a monitor page in Other targets, or import a file.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(m.userTargets) { t in
@@ -36,7 +34,7 @@ struct TargetsView: View {
         .navigationTitle("Targets")
         .toolbar {
             Button("Import…") { importFile() }
-            Button("Export…") { exportFile() }.disabled(m.userTargets.isEmpty)
+            if !m.userTargets.isEmpty { Button("Export…") { exportFile() } }
         }
         .sheet(item: $renaming) { t in
             VStack(alignment: .leading, spacing: 12) {
@@ -63,7 +61,7 @@ struct TargetsView: View {
                 if !t.note.isEmpty { Text(t.note).font(.callout).foregroundStyle(.secondary) }
             }
             Spacer()
-            Menu("Use on") {
+            Menu("Use on monitor") {
                 ForEach(m.displays) { d in Button(d.label) { m.update(d.id) { $0.target = t.name }; m.pane = .display(d.id) } }
             }
             .fixedSize()
@@ -81,8 +79,8 @@ struct TargetsView: View {
         let p = NSOpenPanel()
         p.allowedContentTypes = [.json]
         guard p.runModal() == .OK, let u = p.url else { return }
-        do { message = "Imported \(try m.importTargets(from: u)) target(s)." }
-        catch { message = "Couldn't read that file. It should be a MatchCal targets export." }
+        do { message = "Imported \(try m.importTargets(from: u))." }
+        catch { message = "MatchCal cannot read this file." }
     }
 
     private func exportFile() {
@@ -90,7 +88,7 @@ struct TargetsView: View {
         p.allowedContentTypes = [.json]
         p.nameFieldStringValue = "MatchCal targets.json"
         guard p.runModal() == .OK, let u = p.url else { return }
-        do { try m.exportTargets(to: u); message = "Exported \(m.userTargets.count) target(s)." }
+        do { try m.exportTargets(to: u); message = "Exported \(m.userTargets.count)." }
         catch { message = error.localizedDescription }
     }
 }
@@ -105,22 +103,27 @@ struct ProfilesView: View {
     var body: some View {
         VStack(spacing: 0) {
             if m.profiles.isEmpty {
-                ContentUnavailableView("No profiles yet", systemImage: "doc.on.doc",
-                                       description: Text("Profiles appear here after you calibrate a monitor."))
+                ContentUnavailableView("No profiles", systemImage: "doc.on.doc",
+                                       description: Text("Calibrate a monitor to make a profile."))
             } else {
                 Table(m.profiles, selection: $selection) {
-                    TableColumn("Profile") { p in
-                        HStack {
-                            if !m.installedOn(p).isEmpty { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-                            Text(p.name).lineLimit(1)
+                    TableColumn("Monitor") { p in
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                .opacity(m.installedOn(p).isEmpty ? 0 : 1)
+                            Text(p.info?.display ?? p.name).lineLimit(1)
                         }
+                        .help(p.name)
                     }
-                    .width(min: 220, ideal: 300)
-                    TableColumn("Monitor") { p in Text(p.info?.display ?? "Unknown") }
-                    TableColumn("Target") { p in Text(p.info.map { $0.target.name + ($0.trim != nil ? ", trimmed" : "") } ?? "Unknown") }
-                    TableColumn("Made") { p in Text(Fmt.date(p.info?.created ?? p.modified)) }
-                    TableColumn("In use on") { p in Text(m.installedOn(p).joined(separator: ", ")) }
+                    .width(min: 160, ideal: 200)
+                    TableColumn("Target") { p in Text(p.info.map { $0.target.name + ($0.trim != nil ? " (trimmed)" : "") } ?? "Unknown") }
+                        .width(min: 140, ideal: 180)
+                    TableColumn("Made") { p in Text(Fmt.date(p.info?.created ?? p.modified)).monospacedDigit() }
+                        .width(min: 110, ideal: 120)
+                    TableColumn("In use") { p in Text(m.installedOn(p).joined(separator: ", ")) }
+                        .width(min: 120, ideal: 160)
                 }
+                .alternatingRowBackgrounds(.disabled)
                 .contextMenu(forSelectionType: ProfileRecord.ID.self) { ids in
                     if let p = m.profiles.first(where: { ids.contains($0.id) }) { actions(p) }
                 }
@@ -136,7 +139,7 @@ struct ProfilesView: View {
                     Button("Show in Finder") { m.reveal(p.url) }
                     Button("Move to Trash…", role: .destructive) { confirmTrash = p }
                 } else {
-                    Text("Select a profile to install it, show it in Finder or delete it.").foregroundStyle(.secondary)
+                    Text("Select a profile.").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Open folder") { m.reveal() }
@@ -149,7 +152,11 @@ struct ProfilesView: View {
             get: { confirmTrash != nil }, set: { if !$0 { confirmTrash = nil } })) {
             Button("Move to Trash", role: .destructive) { if let p = confirmTrash { m.trash(p) }; selection = nil }
         } message: {
-            Text("A monitor using it keeps its current colors until you install another profile or revert it to factory.")
+            if let p = confirmTrash, !m.installedOn(p).isEmpty {
+                Text("\(m.installedOn(p).joined(separator: ", ")) uses this profile. The monitor keeps its colors, but MatchCal cannot fine-tune or check against it.")
+            } else {
+                Text("You can get it back from the Trash.")
+            }
         }
     }
 
@@ -171,30 +178,30 @@ struct HistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             if m.history.isEmpty {
-                ContentUnavailableView("No checks yet", systemImage: "list.bullet.clipboard",
-                                       description: Text("Run a quick check or grayscale check from a monitor's page. Results land here."))
+                ContentUnavailableView("No checks", systemImage: "list.bullet.clipboard",
+                                       description: Text("Do a check on a monitor page."))
             } else {
                 Table(rows, selection: $selection) {
-                    TableColumn("Date") { e in Text(Fmt.date(e.date)) }
-                    TableColumn("Monitor") { e in Text(e.display) }
-                    TableColumn("Check") { e in Text(e.kind.rawValue) }
-                    TableColumn("Target") { e in Text(e.target.name) }
+                    TableColumn("Date") { e in Text(Fmt.date(e.date)).monospacedDigit() }.width(min: 110, ideal: 120)
+                    TableColumn("Monitor") { e in Text(e.display) }.width(min: 120, ideal: 160)
+                    TableColumn("Check") { e in Text(e.kind == .gray ? "Grayscale" : "Quick") }.width(min: 70, ideal: 80)
+                    TableColumn("Target") { e in Text(e.target.name) }.width(min: 120, ideal: 150)
                     TableColumn("Color error") { e in
-                        Text(e.gray.map { String(format: "avg %.1f, worst %.1f", $0.avgDE, $0.maxDE) }
-                             ?? e.whiteDE.map { String(format: "%.1f", $0) } ?? "")
-                            .monospacedDigit()
+                        Text(e.gray.map { String(format: "%.1f avg, %.1f max", $0.avgDE, $0.maxDE) }
+                             ?? e.whiteDE.map { String(format: "%.1f", $0) } ?? "").monospacedDigit()
                     }
+                    .width(min: 110, ideal: 130)
                     TableColumn("Brightness") { e in
-                        Text(e.reading.map { String(format: "%.0f nits", $0.white) + (e.brightnessError.map { " (\(Fmt.pct($0)))" } ?? "") } ?? "")
+                        Text(e.reading.map { String(format: "%.0f nits", $0.white) + (e.brightnessError.map { ", \(Fmt.pct($0))" } ?? "") } ?? "")
                             .monospacedDigit()
                     }
-                    TableColumn("Result") { e in GradeBadge(grade: e.grade, small: true) }
-                        .width(70)
+                    .width(min: 120, ideal: 140)
+                    TableColumn("Result") { e in GradeBadge(grade: e.grade, small: true) }.width(64)
                 }
+                .alternatingRowBackgrounds(.disabled)
             }
             Divider()
             HStack {
-                Text("Color error is ΔE2000: under 2 is hard to see side by side.").font(.callout).foregroundStyle(.secondary)
                 if let message { Text(message).font(.callout) }
                 Spacer()
                 Button("Delete selected") { m.deleteHistory(selection); selection = [] }.disabled(selection.isEmpty)

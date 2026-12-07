@@ -22,5 +22,7 @@ A macOS SwiftUI front end for ArgyllCMS (dispcal, dispwin, iccvcgt). Users are j
 
 ## Style
 
-- Comments give context only (why, quirks, units), one line where possible.
-- UI copy is plain and short, in sentence case, with no em dashes.
+- UI copy and code comments use ASD-STE100 Simplified Technical English: short sentences, simple approved words, active voice, one instruction per sentence. Sentence case, no em dashes.
+- Show, don't tell. Prefer a badge, icon, number or layout to a sentence of explanation. Cut any hint the screen already makes clear.
+- No sloppy labels or lines: align labels and controls on one grid, no stray dividers, no truncated or orphaned text. Check the screenshots before you finish UI work.
+- Comments only for a reason the code can't show (an Argyll or macOS quirk, a unit, a format string source). One line. Cut the rest.
