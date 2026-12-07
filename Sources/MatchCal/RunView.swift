@@ -175,25 +175,33 @@ struct Step: View {
 /// Sensor on a screen, with the counterweight behind.
 struct SensorPlacement: View {
     var body: some View {
-        HStack(alignment: .bottom, spacing: 24) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 6).stroke(.secondary, lineWidth: 2).frame(width: 150, height: 92)
-                Rectangle().fill(.white).frame(width: 40, height: 40)
-                Circle().fill(.gray.opacity(0.9)).frame(width: 30, height: 30)
-                    .overlay(Circle().stroke(.black.opacity(0.5), lineWidth: 2))
-                Path { p in p.move(to: CGPoint(x: 75, y: 31)); p.addLine(to: CGPoint(x: 75, y: 0)) }
-                    .stroke(.secondary, lineWidth: 2).frame(width: 150, height: 92)
+        HStack(alignment: .bottom, spacing: 32) {
+            figure("Front") {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6).stroke(.secondary, lineWidth: 2).frame(width: 150, height: 92)
+                    Rectangle().fill(.white).frame(width: 40, height: 40)
+                    Circle().fill(.gray).frame(width: 30, height: 30).overlay(Circle().stroke(.black.opacity(0.5), lineWidth: 2))
+                    Rectangle().fill(.secondary).frame(width: 2, height: 31).offset(y: -30.5)
+                }
             }
-            Text("Front").font(.caption).foregroundStyle(.secondary)
-            ZStack(alignment: .top) {
-                Rectangle().fill(.secondary).frame(width: 6, height: 92)
-                Path { p in p.move(to: CGPoint(x: 0, y: 2)); p.addLine(to: CGPoint(x: 18, y: 2)); p.addLine(to: CGPoint(x: 18, y: 40)) }
-                    .stroke(.secondary, lineWidth: 2).frame(width: 30, height: 92)
-                RoundedRectangle(cornerRadius: 3).fill(.gray).frame(width: 12, height: 18).offset(x: 9, y: 40)
+            figure("Side") {
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(.secondary).frame(width: 6, height: 92).offset(x: 12)
+                    RoundedRectangle(cornerRadius: 3).fill(.gray).frame(width: 10, height: 26).offset(x: 2, y: 33)
+                    Rectangle().fill(.secondary).frame(width: 22, height: 2).offset(x: 6, y: 0)
+                    RoundedRectangle(cornerRadius: 3).fill(.gray).frame(width: 8, height: 18).offset(x: 26, y: 2)
+                }
+                .frame(width: 40, height: 92, alignment: .topLeading)
             }
-            Text("Side").font(.caption).foregroundStyle(.secondary)
         }
         .accessibilityHidden(true)
+    }
+
+    private func figure<V: View>(_ name: String, @ViewBuilder _ v: () -> V) -> some View {
+        VStack(spacing: 6) {
+            v()
+            Text(name).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

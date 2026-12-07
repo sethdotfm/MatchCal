@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 struct DisplayView: View {
     @EnvironmentObject var m: Model
     let id: String
-    @State private var showMore = false
-    @State private var showAdvanced = false
+    @State private var showMore = Env.demoScene == "expanded"
+    @State private var showAdvanced = Env.demoScene == "expanded"
     @State private var matchSource = ""
     @State private var matchMode = ""
     @State private var custom = Target(name: "", x: 0.3127, y: 0.3290, nits: 100, curve: .bt1886)
@@ -82,9 +82,9 @@ struct DisplayView: View {
             if !target.note.isEmpty { Hint(target.note) }
 
             DisclosureGroup("Other targets", isExpanded: $showMore) {
-                VStack(alignment: .leading, spacing: 14) {
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                     matchScreen
-                    Divider()
+                    GridRow { Divider().gridCellColumns(2) }.padding(.vertical, 6)
                     customValues
                 }
                 .padding(.top, 8)
@@ -92,53 +92,55 @@ struct DisplayView: View {
         }
     }
 
-    private var matchScreen: some View {
-        Form {
-            Section {
-                Picker("Screen", selection: $matchSource) {
-                    ForEach(m.displays.filter { $0.id != id }) { Text($0.label).tag($0.id) }
+    @ViewBuilder private var matchScreen: some View {
+            GridRow { Text("Match a screen").font(.subheadline.bold()).gridCellColumns(2) }
+                FormRow("Screen") {
+                    Picker("Screen", selection: $matchSource) {
+                        ForEach(m.displays.filter { $0.id != id }) { Text(m.name($0.id)).tag($0.id) }
+                    }
+                    .labelsHidden().fixedSize()
+                    .onChange(of: matchSource) { matchMode = m.mode(matchSource) }
                 }
-                .onChange(of: matchSource) { matchMode = m.mode(matchSource) }
-                Picker("Screen type", selection: $matchMode) {
-                    ForEach(m.modes) { Text($0.label).tag($0.id) }
+                FormRow("Screen type") {
+                    Picker("Screen type", selection: $matchMode) { ForEach(m.modes) { Text($0.label).tag($0.id) } }
+                        .labelsHidden().fixedSize()
                 }
-                HStack {
-                    Button("Measure") { m.measureScreen(matchSource, mode: matchMode, for: id) }
-                        .disabled(m.busy || matchSource.isEmpty)
-                    Hint("The sensor can misread some screens, for example the MacBook XDR. Use a standard if possible.")
+                FormRow("") {
+                    HStack {
+                        Button("Measure") { m.measureScreen(matchSource, mode: matchMode, for: id) }
+                            .disabled(m.busy || matchSource.isEmpty)
+                        Hint("The sensor can misread some screens, for example the MacBook XDR.")
+                    }
                 }
-            } header: {
-                Text("Match a screen").font(.subheadline.bold())
-            }
-        }
-        .formStyle(.columns)
     }
 
-    private var customValues: some View {
-        Form {
-            Section {
-                HStack(spacing: 12) {
-                    num("x", $custom.x, 4)
-                    num("y", $custom.y, 4)
-                    num("nits", $custom.nits, 1)
+    @ViewBuilder private var customValues: some View {
+            GridRow { Text("Enter values").font(.subheadline.bold()).gridCellColumns(2) }
+                FormRow("White") {
+                    HStack(spacing: 6) {
+                        Text("x").foregroundStyle(.secondary); num($custom.x, 4)
+                        Text("y").foregroundStyle(.secondary); num($custom.y, 4)
+                    }
                 }
-                Picker("Tone curve", selection: $custom.curve) {
-                    ForEach(ToneCurve.allCases) { Text($0.rawValue).tag($0) }
+                FormRow("Brightness") {
+                    HStack(spacing: 6) { num($custom.nits, 1); Text("nits").foregroundStyle(.secondary) }
                 }
-                .fixedSize()
-                TextField("Name", text: $custom.name, prompt: Text("Edit bay 3")).frame(maxWidth: 260)
-                Button("Save and use") {
-                    var t = custom
-                    t.name = t.name.trimmingCharacters(in: .whitespaces)
-                    m.saveTarget(t)
-                    m.update(id) { $0.target = t.name }
+                FormRow("Tone curve") {
+                    Picker("Tone curve", selection: $custom.curve) { ForEach(ToneCurve.allCases) { Text($0.rawValue).tag($0) } }
+                        .labelsHidden().fixedSize()
                 }
-                .disabled(customInvalid)
-            } header: {
-                Text("Enter values").font(.subheadline.bold())
-            }
-        }
-        .formStyle(.columns)
+                FormRow("Name") {
+                    TextField("Name", text: $custom.name, prompt: Text("Edit bay 3")).labelsHidden().frame(width: 220)
+                }
+                FormRow("") {
+                    Button("Save and use") {
+                        var t = custom
+                        t.name = t.name.trimmingCharacters(in: .whitespaces)
+                        m.saveTarget(t)
+                        m.update(id) { $0.target = t.name }
+                    }
+                    .disabled(customInvalid)
+                }
     }
 
     private var customInvalid: Bool {
@@ -146,11 +148,8 @@ struct DisplayView: View {
         return !custom.isValid || Target.builtIns.contains { $0.name == n }
     }
 
-    private func num(_ title: String, _ v: Binding<Double>, _ digits: Int) -> some View {
-        LabeledContent(title) {
-            TextField(title, value: v, format: .number.precision(.fractionLength(digits)))
-                .labelsHidden().frame(width: 72)
-        }
+    private func num(_ v: Binding<Double>, _ digits: Int) -> some View {
+        TextField("", value: v, format: .number.precision(.fractionLength(digits))).labelsHidden().frame(width: 72)
     }
 
     // MARK: Calibrate
@@ -175,27 +174,30 @@ struct DisplayView: View {
     }
 
     private var advanced: some View {
-        Form {
-            Picker("Screen type", selection: Binding(get: { m.mode(id) }, set: { v in m.update(id) { $0.mode = v } })) {
-                ForEach(m.modes) { Text($0.label).tag($0.id) }
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+            FormRow("Screen type") {
+                Picker("Screen type", selection: Binding(get: { m.mode(id) }, set: { v in m.update(id) { $0.mode = v } })) {
+                    ForEach(m.modes) { Text($0.label).tag($0.id) }
+                }
+                .labelsHidden().fixedSize()
             }
-            .fixedSize()
-            Picker("Method", selection: Binding(get: { m.settings(id).adjustOSD }, set: { v in m.update(id) { $0.adjustOSD = v } })) {
-                Text("Monitor buttons, then Mac").tag(true)
-                Text("Mac only").tag(false)
+            FormRow("Method") {
+                Picker("Method", selection: Binding(get: { m.settings(id).adjustOSD }, set: { v in m.update(id) { $0.adjustOSD = v } })) {
+                    Text("Monitor buttons, then Mac").tag(true)
+                    Text("Mac only").tag(false)
+                }
+                .labelsHidden().pickerStyle(.radioGroup)
             }
-            .pickerStyle(.radioGroup)
-            LabeledContent("Correction") {
+            FormRow("Correction") {
                 HStack {
                     Text(m.settings(id).ccmx.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "None")
                         .foregroundStyle(.secondary)
                     Button("Choose…") { chooseCCMX() }
                     if m.settings(id).ccmx != nil { Button("Clear") { m.update(id) { $0.ccmx = nil } } }
                 }
+                .help("A .ccmx file corrects the sensor for one monitor model.")
             }
-            .help("A .ccmx file corrects the sensor for one monitor model.")
         }
-        .formStyle(.columns)
     }
 
     private func chooseCCMX() {
@@ -209,10 +211,10 @@ struct DisplayView: View {
     private func checkCard(_ scroll: ScrollViewProxy) -> some View {
         Card(title: "Check", systemImage: "checkmark.seal") {
             HStack {
-                if status == .pass {
-                    Button("Quick check") { m.quickCheck(id) }
-                } else {
+                if status == .unchecked || status == .usable || status == .fail {
                     Button("Quick check") { m.quickCheck(id) }.buttonStyle(.borderedProminent)
+                } else {
+                    Button("Quick check") { m.quickCheck(id) }
                 }
                 Button("Grayscale check") { m.grayCheck(id) }.disabled(installed == nil)
                     .help(installed == nil ? "Calibrate first." : "Approximately 3 minutes.")
@@ -246,6 +248,19 @@ struct DisplayView: View {
                     Button("Open library") { m.pane = .profiles }
                 }
             }
+        }
+    }
+}
+
+/// Label column right-aligned, so controls line up.
+struct FormRow<C: View>: View {
+    let label: String
+    @ViewBuilder var content: C
+    init(_ label: String, @ViewBuilder content: () -> C) { self.label = label; self.content = content() }
+    var body: some View {
+        GridRow(alignment: .firstTextBaseline) {
+            Text(label).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+            content
         }
     }
 }
